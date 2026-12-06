@@ -33,16 +33,13 @@ namespace BabepediaEnricher
         /// <summary>人工指定对照表（演员名 -> babepedia slug），用于纠正歧义</summary>
         public string OverridesPath { get; set; } = "/var/lib/emby/plugins/configurations/babepedia-overrides.json";
 
-        /// <summary>可选：ngi 的 config.json 绝对路径。填了会在 EmbyApiKey 为空时尝试从里面取 API Key；留空则不尝试。</summary>
-        public string NgiConfigPath { get; set; } = string.Empty;
-
         /// <summary>Emby 本机地址（用于写头像）</summary>
         public string EmbyBaseUrl { get; set; } = "http://127.0.0.1:8096";
 
         /// <summary>给客户端显示图片用的地址前缀，例如 https://emby.example.com；留空则沿用 EmbyBaseUrl。手机用 https 域名访问 Emby 时必须填 https 域名，否则图片会被浏览器当混合内容拦掉。</summary>
         public string PublicBaseUrl { get; set; } = string.Empty;
 
-        /// <summary>Emby 管理员 API Key；留空则自动从 ngi 配置读取</summary>
+        /// <summary>Emby 管理员 API Key，写头像时必填</summary>
         public string EmbyApiKey { get; set; } = string.Empty;
 
         /// <summary>所有 babepedia 请求（资料页、头像、剧照）走的代理，例如自建 trawl 的 MITM 代理 http://代理地址:8192。留空则直连。</summary>

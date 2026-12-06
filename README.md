@@ -52,8 +52,7 @@
 | `OpenAIModel` | 空 | 模型名 |
 | `EmbyBaseUrl` | `http://127.0.0.1:8096` | 插件往 Emby 写头像用的本机地址 |
 | `PublicBaseUrl` | 空 | 给客户端显示图片用的地址前缀，见下面「图片地址的坑」 |
-| `EmbyApiKey` | 空 | Emby 管理员 API Key，写头像要用 |
-| `NgiConfigPath` | 空 | 可选：ngi 的 `config.json` 绝对路径。填了才会在 `EmbyApiKey` 为空时去里面取 Key，留空不尝试 |
+| `EmbyApiKey` | 空 | Emby 管理员 API Key，写头像必须填 |
 | `ProxyUrl` | 空 | 抓 babepedia 用的正向代理，见「封禁与 trawl」 |
 | `ProxyTimeoutSeconds` | `30` | 走代理时单次请求超时，首次过 Cloudflare 挑战要 15 秒左右，建议 ≥120 |
 | `OverridesPath` | `plugins/configurations/babepedia-overrides.json` | 人工映射表路径 |
