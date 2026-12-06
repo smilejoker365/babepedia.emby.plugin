@@ -38,16 +38,20 @@ namespace BabepediaEnricher
             var cfg = Settings.Load();
             if (!cfg.EnableProvider) return list;
 
-            var target = NameMap.Lookup(NameMap.Load(), searchInfo.Name);
+            // 识别窗口里可以直接粘资料页网址：https://www.babepedia.com/babe/Hot_404_Found
+            var inputSlug = UrlSlug(searchInfo.Name);
+            var target = inputSlug == null ? NameMap.Lookup(NameMap.Load(), searchInfo.Name) : null;
 
             try
             {
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
                     cts.CancelAfter(TimeSpan.FromSeconds(20));
-                    var profile = target != null
-                        ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
-                        : await BabepediaClient.FetchAsync(searchInfo.Name, cts.Token).ConfigureAwait(false);
+                    var profile = inputSlug != null
+                        ? await BabepediaClient.FetchSlugAsync(inputSlug, cts.Token).ConfigureAwait(false)
+                        : (target != null
+                            ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
+                            : await BabepediaClient.FetchAsync(searchInfo.Name, cts.Token).ConfigureAwait(false));
                     if (profile == null) return list;
 
                     var item = new RemoteSearchResult
@@ -82,16 +86,25 @@ namespace BabepediaEnricher
             var cfg = Settings.Load();
             if (!cfg.EnableProvider) return result;
 
-            var target = NameMap.Lookup(NameMap.Load(), info.Name);
+            // 手动识别时 Emby 会把选中条目的 ProviderIds 带进来；没带的话再看名字里是不是网址
+            string chosenSlug = null;
+            if (info.ProviderIds != null) info.ProviderIds.TryGetValue("Babepedia", out chosenSlug);
+            var inputSlug = string.IsNullOrWhiteSpace(chosenSlug) ? UrlSlug(info.Name) : null;
+            if (string.IsNullOrWhiteSpace(chosenSlug)) chosenSlug = inputSlug;
+            var explicitChoice = !string.IsNullOrWhiteSpace(chosenSlug);
+
+            var target = explicitChoice ? null : NameMap.Lookup(NameMap.Load(), info.Name);
 
             try
             {
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
                     cts.CancelAfter(TimeSpan.FromSeconds(20));
-                    var profile = target != null
-                        ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
-                        : await BabepediaClient.FetchAsync(info.Name, cts.Token).ConfigureAwait(false);
+                    var profile = explicitChoice
+                        ? await BabepediaClient.FetchSlugAsync(chosenSlug, cts.Token).ConfigureAwait(false)
+                        : (target != null
+                            ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
+                            : await BabepediaClient.FetchAsync(info.Name, cts.Token).ConfigureAwait(false));
                     if (profile == null)
                     {
                         if (_log != null) _log.Info("provider 未命中 {0}", info.Name);
@@ -110,6 +123,25 @@ namespace BabepediaEnricher
 
                         result.Item.Overview = overview;
                         result.HasMetadata = true;
+                        if (!string.IsNullOrWhiteSpace(profile.Slug))
+                        {
+                            result.Item.ProviderIds["Babepedia"] = profile.Slug;
+                        }
+
+                        // 手动识别（选了某个结果，或名字里粘的是网址）：把“演员名 -> 资料页地址”写进对照表。
+                        // 名字不一致的情况（比如 404 Hotfound -> Hot_404_Found）正是这里补上的。
+                        if (explicitChoice && !string.IsNullOrWhiteSpace(profile.Slug))
+                        {
+                            var url = PageUrl(profile.Slug);
+                            var added = 0;
+                            if (UrlSlug(info.Name) == null && NameMap.TryAdd(info.Name, url)) added++;
+                            if (!string.IsNullOrWhiteSpace(profile.Name) && NameMap.TryAdd(profile.Name, url)) added++;
+                            if (added > 0 && _log != null)
+                            {
+                                _log.Info("手动识别回填对照表: {0} -> {1}", info.Name, profile.Slug);
+                            }
+                        }
+
                         if (_log != null) _log.Info("provider 命中 {0} -> {1}", info.Name, profile.Slug);
                     }
                 }
@@ -124,6 +156,27 @@ namespace BabepediaEnricher
 
         public Task<HttpResponseInfo> GetImageResponse(string url, CancellationToken cancellationToken)
             => Task.FromResult<HttpResponseInfo>(null);
+
+        /// <summary>识别窗口里粘的网址（完整地址、/babe/xxx 都行）解析成资料页 slug；不是网址返回 null。</summary>
+        private static string UrlSlug(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var t = text.Trim();
+            if (t.IndexOf("babepedia.com", StringComparison.OrdinalIgnoreCase) < 0
+                && !t.StartsWith("babe/", StringComparison.OrdinalIgnoreCase)
+                && !t.StartsWith("/babe/", StringComparison.OrdinalIgnoreCase)
+                && !t.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return BabepediaClient.ExtractSlug(t);
+        }
+
+        private static string PageUrl(string slug)
+        {
+            return "https://www.babepedia.com/babe/" + (slug ?? string.Empty).Trim();
+        }
 
         private static bool IsLatinName(string s)
         {

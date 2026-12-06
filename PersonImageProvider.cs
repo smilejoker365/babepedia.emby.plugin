@@ -43,6 +43,8 @@ namespace BabepediaEnricher
             if (!cfg.EnableProvider) return list;
 
             var target = NameMap.Lookup(NameMap.Load(), person.Name);
+            string chosenSlug = null;
+            if (person.ProviderIds != null) person.ProviderIds.TryGetValue("Babepedia", out chosenSlug);
 
             BabeProfile profile;
             try
@@ -50,9 +52,17 @@ namespace BabepediaEnricher
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
                     cts.CancelAfter(TimeSpan.FromSeconds(20));
-                    profile = target != null
-                        ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
-                        : await BabepediaClient.FetchAsync(person.Name, cts.Token).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(chosenSlug))
+                    {
+                        // 手动识别过、条目里已经记着资料页：直接按它取图
+                        profile = await BabepediaClient.FetchSlugAsync(chosenSlug, cts.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        profile = target != null
+                            ? await BabepediaClient.FetchByTargetAsync(target, cts.Token).ConfigureAwait(false)
+                            : await BabepediaClient.FetchAsync(person.Name, cts.Token).ConfigureAwait(false);
+                    }
                 }
             }
             catch (Exception)

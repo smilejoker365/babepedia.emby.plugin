@@ -10,6 +10,7 @@
 - **新片触发**：新入库影片带的新演员隔一段时间自动处理（`AutoOnNewItems`）
 - **后台巡检**：每隔 N 分钟补一批尚未处理的演员（`SweepEnabled`），按 `SweepBatch` 控制每轮人数
 - **手动识别**：在 Emby 里对演员/影片点「刷新元数据」也能触发（`EnableProvider`）
+- **识别时可以直接粘资料页地址**：在识别窗口的名字栏填 `https://www.babepedia.com/babe/Hot_404_Found` 这样的地址，插件会按这一页刮削，并把「演员名 → 地址」自动写进对照表（名字和页面不一致时特别有用，比如 `404Hotfound` → `Hot_404_Found`）
 - **对照表网页**：查演员与 babepedia 的对应关系、手工改映射、合并重名、忽略不想处理的演员
 - **中文翻译**：资料页简介经任意 OpenAI 兼容接口译成简体中文（`TranslateOverview`）
 
