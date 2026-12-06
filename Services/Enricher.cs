@@ -46,6 +46,8 @@ namespace BabepediaEnricher.Services
             _log = logs.GetLogger("BabepediaEnricher");
         }
 
+        private static bool _backfilled;
+
         private static readonly System.Net.Http.HttpClient UploadHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(60) };
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> SelfWrites =
@@ -77,6 +79,36 @@ namespace BabepediaEnricher.Services
         public static bool IsComplete(Person person)
         {
             return person != null && HasCjk(person.Overview) && HasPrimaryImage(person);
+        }
+
+        /// <summary>资料页地址。</summary>
+        private static string PageUrl(string slug)
+        {
+            return "https://www.babepedia.com/babe/" + (slug ?? string.Empty).Trim();
+        }
+
+        /// <summary>演员名和资料页 slug 是不是同一个名字（忽略大小写、空格、下划线、标点）。</summary>
+        private static bool NameMatchesSlug(string personName, string slug)
+        {
+            if (string.IsNullOrWhiteSpace(personName) || string.IsNullOrWhiteSpace(slug)) return false;
+            var a = BabepediaClient.Normalize(personName);
+            var b = BabepediaClient.Normalize(slug.Replace('_', ' '));
+            return a.Length > 0 && string.Equals(a, b, StringComparison.Ordinal);
+        }
+
+        /// <summary>名字与页面一致时写入对照表；返回是否新增。</summary>
+        private static bool AutoMap(string personName, BabeProfile profile)
+        {
+            try
+            {
+                if (profile == null || string.IsNullOrWhiteSpace(profile.Slug)) return false;
+                if (!NameMatchesSlug(personName, profile.Slug)) return false;
+                return NameMap.TryAdd(personName, PageUrl(profile.Slug));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>映射值（可能是网址、/babe/xxx，也可能只是名字）对应的资料页 slug。</summary>
@@ -154,6 +186,11 @@ namespace BabepediaEnricher.Services
 
                 if (profile == null) profile = await BabepediaClient.FetchAsync(person.Name, ct).ConfigureAwait(false);
                 if (profile == null) return "unmatched";
+
+                if (target == null && AutoMap(person.Name, profile))
+                {
+                    _log.Info("自动补充对照表: {0} -> {1}", person.Name, profile.Slug);
+                }
 
                 var changed = false;
 
@@ -454,6 +491,43 @@ namespace BabepediaEnricher.Services
             var libOptions = _library.GetLibraryOptions(lib);
             var personCache = new Dictionary<string, Person>(StringComparer.OrdinalIgnoreCase);
             int done = 0;
+            int autoMapped = 0;
+
+            // 进程启动后做一次全量回填：库里已经记着 babepedia 页面地址、名字又一致的演员，
+            // 直接写进对照表。纯本地数据，不请求 babepedia。
+            if (!_backfilled)
+            {
+                _backfilled = true;
+                try
+                {
+                    var filled = 0;
+                    foreach (var pi in people.Values)
+                    {
+                        var p = ResolvePerson(pi, personCache);
+                        if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                        if (NameMap.Lookup(map, p.Name) != null) continue;
+
+                        string slug;
+                        if (p.ProviderIds != null
+                            && p.ProviderIds.TryGetValue("Babepedia", out slug)
+                            && !string.IsNullOrWhiteSpace(slug)
+                            && NameMatchesSlug(p.Name, slug)
+                            && NameMap.TryAdd(p.Name, PageUrl(slug)))
+                        {
+                            filled++;
+                        }
+                    }
+
+                    if (filled > 0)
+                    {
+                        _log.Info("自动补充对照表 {0} 条（根据库中已有的 babepedia 记录，未发请求）", filled);
+                    }
+                }
+                catch (Exception e)
+                {
+                    _log.Warn("全量回填对照表失败: " + e.Message);
+                }
+            }
 
             foreach (var pi in list)
             {
@@ -477,6 +551,27 @@ namespace BabepediaEnricher.Services
                 {
                     var target = NameMap.Lookup(map, person.Name);
                     var forced = target != null;
+
+                    // 没有手工映射、但条目里已经记着 babepedia 页面地址：名字一致就顺手补进对照表。
+                    // 只用本地数据，不请求 babepedia。
+                    if (!forced)
+                    {
+                        try
+                        {
+                            string appliedSlug;
+                            if (person.ProviderIds != null
+                                && person.ProviderIds.TryGetValue("Babepedia", out appliedSlug)
+                                && !string.IsNullOrWhiteSpace(appliedSlug)
+                                && NameMatchesSlug(person.Name, appliedSlug)
+                                && NameMap.TryAdd(person.Name, PageUrl(appliedSlug)))
+                            {
+                                autoMapped++;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                        }
+                    }
 
                     // 映射命中、但已经按同一个资料页补全过（头像 + 中文简介 + 记录里的 slug 一致）：
                     // 这一轮没有事情可做，直接跳过，不请求 babepedia。否则每轮巡检都会把这批人重抓一遍。
@@ -545,6 +640,12 @@ namespace BabepediaEnricher.Services
                         stats.Unmatched++;
                         stats.Details.Add(new PersonResult { Name = person.Name, Status = "unmatched", Reason = "babepedia 无同名页面" });
                         continue;
+                    }
+
+                    // 演员名和 babepedia 页面名字一致：写进对照表，以后直接按地址取，不再逐个猜名字
+                    if (target == null && AutoMap(person.Name, profile))
+                    {
+                        autoMapped++;
                     }
 
                     var changed = 0;
@@ -629,6 +730,11 @@ namespace BabepediaEnricher.Services
                 if (done % 25 == 0) WriteReport(stats);
                 if (progress != null) progress.Report((double)done / Math.Max(1, list.Count) * 100.0);
                 await Task.Delay(700, ct).ConfigureAwait(false);
+            }
+
+            if (autoMapped > 0)
+            {
+                _log.Info("自动补充对照表 {0} 条（名字与 babepedia 页面一致）", autoMapped);
             }
 
             _log.Info("完成: 更新 {0}（图 {1} / 简介 {2}），改名 {3}，跳过 {4}，无页面 {5}，失败 {6}",

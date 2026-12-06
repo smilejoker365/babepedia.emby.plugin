@@ -80,6 +80,24 @@ namespace BabepediaEnricher.Services
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
 
+        /// <summary>
+        /// 没有映射时补一条「演员名 -> 资料页地址」，已有映射（含忽略大小写/标点的等价项）就不动。
+        /// 返回是否真的新增。
+        /// </summary>
+        public static bool TryAdd(string name, string target)
+        {
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(target)) return false;
+
+            name = name.Trim();
+            target = target.Trim();
+            var map = Load();
+            if (Lookup(map, name) != null) return false;
+
+            map[name] = target;
+            Save(map);
+            return true;
+        }
+
         /// <summary>按名字找映射值：先精确，再忽略大小写/标点，再试剥掉 -tmdb-xxx、(c.2021) 这类后缀。</summary>
         public static string Lookup(Dictionary<string, string> map, string name)
         {
