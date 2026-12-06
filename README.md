@@ -25,39 +25,41 @@
    - Windows：`%AppData%\Emby-Server\programdata\plugins\`
    - Docker / 群晖：对应容器挂载的 `plugins` 目录
 3. 重启 Emby
-4. 打开 `plugins/configurations/babepedia-enricher.json` 填好配置（见下），改完下一轮巡检生效，不必重启
+4. 重启后进入 Emby 控制台 → 插件 → **Babepedia Enricher** → 设置，把下面的配置填好并保存
 
 ## 配置
 
-配置来源有两层，后者覆盖前者：
+全部配置都在 Emby 的插件设置页里：**控制台 → 插件 → Babepedia Enricher → 设置**。保存后立即生效，不需要重启 Emby。
 
-1. 代码里的默认值（都是安全值：不指定媒体库、不翻译、不走代理）
-2. `plugins/configurations/babepedia-enricher.json`（手写覆盖，热加载）
+设置存在 Emby 插件配置目录下的 `Babepedia Enricher.json`（Linux 一般是 `plugins/configurations/Babepedia Enricher.json`，Windows 在 `%AppData%\Emby-Server\programdata\plugins\configurations\`），插件使用的日志、对照表等文件也都放在同一个目录，路径随 Emby 的安装位置自动推导，不用手改。
 
-| 键 | 默认 | 说明 |
+| 设置项 | 默认 | 说明 |
 |---|---|---|
-| `LibraryId` | 空 | 只处理这个媒体库的影片；留空＝处理所有媒体库 |
-| `AutoOnNewItems` | `true` | 新入库影片自动处理 |
-| `AutoDelaySeconds` | `90` | 新片入库后等多久再处理 |
-| `OverwriteExisting` | `true` | 已有人物资料时是否覆盖 |
-| `EnableProvider` | `true` | 允许 Emby 刷新元数据时调用本插件 |
-| `SweepEnabled` | `true` | 后台巡检开关 |
-| `SweepIntervalMinutes` | `5` | 巡检间隔（分钟），对外网抓取建议 30 |
-| `SweepBatch` | `8` | 每轮最多处理几人，建议 4 |
-| `MaxPerRun` | `0` | 单次运行处理上限，0＝不限 |
-| `AutoMergeDupes` | `true` | 巡检时自动合并同名且指向同一资料页的重复演员 |
-| `TranslateOverview` | `true` | 把简介译成简体中文 |
-| `OpenAIBaseUrl` | 空 | 任意 OpenAI 兼容接口的 `/v1` 地址；留空不翻译 |
-| `OpenAIApiKey` | 空 | 接口密钥 |
-| `OpenAIModel` | 空 | 模型名 |
-| `EmbyBaseUrl` | `http://127.0.0.1:8096` | 插件往 Emby 写头像用的本机地址 |
-| `PublicBaseUrl` | 空 | 给客户端显示图片用的地址前缀，见下面「图片地址的坑」 |
-| `EmbyApiKey` | 空 | Emby 管理员 API Key，写头像必须填 |
-| `ProxyUrl` | 空 | 抓 babepedia 用的正向代理，见「封禁与 trawl」 |
-| `ProxyTimeoutSeconds` | `30` | 走代理时单次请求超时，首次过 Cloudflare 挑战要 15 秒左右，建议 ≥120 |
-| `OverridesPath` | `plugins/configurations/babepedia-overrides.json` | 人工映射表路径 |
-| `DryRun` | `false` | 只匹配不写入，用来先看效果 |
-| `DebugLog` | `false` | 写调试日志 |
+| 媒体库 ID | 空 | 只处理这个媒体库的影片；留空＝所有媒体库。要限定的话，在 Emby 里打开该媒体库，复制地址栏 `id=` 后面的值 |
+| Emby API Key | 空 | 控制台 → API 密钥里新建。写头像必须填 |
+| 代理地址 | 空 | 抓 babepedia 用的正向代理，见「封禁与 trawl」。留空＝直连 |
+| 代理超时（秒） | `120` | 走代理时单次请求超时；首次过 Cloudflare 挑战要约 15 秒 |
+| Emby 本机地址 | `http://127.0.0.1:8096` | 插件自己往 Emby 写头像用 |
+| 公网访问地址 | 空 | 给客户端显示图片用的地址前缀，见「图片地址的坑」 |
+| 新片自动补全 | `true` | 新入库影片自动处理 |
+| 新片延迟（秒） | `90` | 新片入库后等多久再处理，等 Emby 先刮出演员 |
+| 覆盖已有信息 | `false` | 开启＝连已有头像和简介也替换；关闭＝只补缺口 |
+| 只处理女演员 | `true` | 关闭则男女演员都尝试匹配 |
+| 后台巡检 | `true` | 后台批量补未处理的演员 |
+| 巡检间隔（分钟） | `30` | 对外网抓取建议 30，太快容易被封 |
+| 每轮处理人数 | `4` | 建议 4，请求越少越安全 |
+| 自动合并重名 | `true` | 同名且指向同一资料页的演员自动合并 |
+| 允许手动识别调用 | `true` | Emby 里「识别 / 刷新元数据」时也调用本插件 |
+| 翻译简介为中文 | `true` | 需要填下面的翻译接口 |
+| 翻译接口地址 | 空 | 任意 OpenAI 兼容接口的 `/v1` 地址；留空不翻译 |
+| 翻译接口密钥 | 空 | 接口密钥 |
+| 翻译模型 | 空 | 模型名，例如 `gpt-4o-mini` |
+| 对照表文件路径 | 空 | 留空＝插件配置目录下的 `babepedia-overrides.json`（推荐留空） |
+| 每次运行上限 | `0` | 单次运行最多处理几名演员，0＝不限 |
+| 只匹配不写入 | `false` | 先看会怎么改，不真正写库 |
+| 调试日志 | `false` | 写 `babepedia-debug.log` |
+
+> 从 1.0.0.41 及更早版本升级：以前是手改 `plugins/configurations/babepedia-enricher.json`，现在改成在设置页里填。升级后请把旧文件里的值照抄到设置页，旧文件不再读取（可以留作备份）。
 
 ## 对照表网页
 

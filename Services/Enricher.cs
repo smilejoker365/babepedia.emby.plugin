@@ -304,7 +304,7 @@ namespace BabepediaEnricher.Services
         {
             try
             {
-                var path = "/var/lib/emby/plugins/configurations/babepedia-last-run.json";
+                var path = Paths.Config("babepedia-last-run.json");
                 var sb = new System.Text.StringBuilder();
                 sb.Append("{\n");
                 sb.Append("  \"movies\": ").Append(stats.Movies).Append(",\n");

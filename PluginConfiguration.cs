@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Emby.Web.GenericEdit;
 
 namespace BabepediaEnricher
@@ -6,70 +7,96 @@ namespace BabepediaEnricher
     {
         public override string EditorTitle => "Babepedia Enricher";
 
-        /// <summary>要处理的媒体库 item id，留空表示处理所有媒体库</summary>
+        [DisplayName("媒体库 ID")]
+        [Description("只处理这个媒体库里的演员，填 Emby 媒体库的 ID；留空表示处理所有媒体库。拿 ID 的方法见 README。")]
         public string LibraryId { get; set; } = string.Empty;
 
-        /// <summary>新入库影片自动补演员</summary>
-        public bool AutoOnNewItems { get; set; } = true;
-
-        /// <summary>新片入库后等多久再处理（秒），等刮削写完演员</summary>
-        public int AutoDelaySeconds { get; set; } = 90;
-
-        /// <summary>true=连已有头像和简介都覆盖；false=只补缺口</summary>
-        public bool OverwriteExisting { get; set; } = false;
-
-        /// <summary>把简介翻成中文</summary>
-        public bool TranslateOverview { get; set; } = true;
-
-        public string OpenAIBaseUrl { get; set; } = string.Empty;
-
-        public string OpenAIApiKey { get; set; } = string.Empty;
-
-        public string OpenAIModel { get; set; } = string.Empty;
-
-        /// <summary>只处理女演员</summary>
-        public bool OnlyFemale { get; set; } = true;
-
-        /// <summary>人工指定对照表（演员名 -> babepedia slug），用于纠正歧义</summary>
-        public string OverridesPath { get; set; } = "/var/lib/emby/plugins/configurations/babepedia-overrides.json";
-
-        /// <summary>Emby 本机地址（用于写头像）</summary>
-        public string EmbyBaseUrl { get; set; } = "http://127.0.0.1:8096";
-
-        /// <summary>给客户端显示图片用的地址前缀，例如 https://emby.example.com；留空则沿用 EmbyBaseUrl。手机用 https 域名访问 Emby 时必须填 https 域名，否则图片会被浏览器当混合内容拦掉。</summary>
-        public string PublicBaseUrl { get; set; } = string.Empty;
-
-        /// <summary>Emby 管理员 API Key，写头像时必填</summary>
+        [DisplayName("Emby API Key")]
+        [Description("Emby 控制台 → API 密钥里新建，写演员头像必须填。")]
         public string EmbyApiKey { get; set; } = string.Empty;
 
-        /// <summary>所有 babepedia 请求（资料页、头像、剧照）走的代理，例如自建 trawl 的 MITM 代理 http://代理地址:8192。留空则直连。</summary>
+        [DisplayName("代理地址")]
+        [Description("所有 babepedia 请求走的代理，例如自建 trawl 的 http://代理地址:8192。留空=直连。机房 IP 会被 Cloudflare 拦，通常需要代理。")]
         public string ProxyUrl { get; set; } = string.Empty;
 
-        /// <summary>走代理时单次请求超时（秒）；trawl 首次过 Cloudflare 挑战约 15 秒</summary>
+        [DisplayName("代理超时（秒）")]
+        [Description("走代理时单次请求超时。首次过 Cloudflare 挑战可能要约 15 秒，建议 120。")]
         public int ProxyTimeoutSeconds { get; set; } = 120;
 
-        /// <summary>后台巡检：每隔一段时间自动补齐未处理的演员</summary>
+        [DisplayName("Emby 本机地址")]
+        [Description("插件在服务器上写头像用的本机地址，一般保持 http://127.0.0.1:8096 即可。")]
+        public string EmbyBaseUrl { get; set; } = "http://127.0.0.1:8096";
+
+        [DisplayName("公网访问地址")]
+        [Description("给客户端显示头像用的 https 地址，例如 https://emby.example.com。手机用 https 域名访问 Emby 时必填，否则图片会被当成混合内容拦掉；留空则沿用本机地址。")]
+        public string PublicBaseUrl { get; set; } = string.Empty;
+
+        [DisplayName("新片自动补全")]
+        [Description("新片入库后自动补演员资料。")]
+        public bool AutoOnNewItems { get; set; } = true;
+
+        [DisplayName("新片延迟（秒）")]
+        [Description("入库后等多久再处理，等 Emby 先把演员列表刮出来。")]
+        public int AutoDelaySeconds { get; set; } = 90;
+
+        [DisplayName("覆盖已有信息")]
+        [Description("开启=连已有头像和简介都替换；关闭=只补缺的部分。")]
+        public bool OverwriteExisting { get; set; } = false;
+
+        [DisplayName("只处理女演员")]
+        [Description("关闭则男女演员都尝试匹配。")]
+        public bool OnlyFemale { get; set; } = true;
+
+        [DisplayName("后台巡检")]
+        [Description("每隔一段时间自动补齐还没处理过的演员。")]
         public bool SweepEnabled { get; set; } = true;
 
-        // 同名且指向同一 babepedia 资料页的重复演员，巡检时自动合并
+        [DisplayName("巡检间隔（分钟）")]
+        [Description("两轮巡检之间隔多久。建议 30 分钟，太快容易被 babepedia 封。")]
+        public int SweepIntervalMinutes { get; set; } = 30;
+
+        [DisplayName("每轮处理人数")]
+        [Description("每轮最多处理多少个演员。对 babepedia 请求越少越安全，建议 4。")]
+        public int SweepBatch { get; set; } = 4;
+
+        [DisplayName("自动合并重名")]
+        [Description("同名且指向同一个资料页的演员，巡检时自动合并成一个。")]
         public bool AutoMergeDupes { get; set; } = true;
 
-        /// <summary>巡检间隔（分钟）</summary>
-        public int SweepIntervalMinutes { get; set; } = 5;
-
-        /// <summary>每轮巡检最多处理多少人</summary>
-        public int SweepBatch { get; set; } = 8;
-
-        /// <summary>允许 Emby 手动「识别/刷新元数据」时调用本插件补演员资料</summary>
+        [DisplayName("允许手动识别调用")]
+        [Description("允许在 Emby 里手动「识别 / 刷新元数据」时调用本插件补演员资料。")]
         public bool EnableProvider { get; set; } = true;
 
-        /// <summary>只匹配不写入，用来看效果</summary>
+        [DisplayName("翻译简介为中文")]
+        [Description("把 babepedia 的简介翻成简体中文。需要填下面的翻译接口。")]
+        public bool TranslateOverview { get; set; } = true;
+
+        [DisplayName("翻译接口地址")]
+        [Description("任何 OpenAI 兼容的 /v1 地址，例如 https://api.openai.com/v1。")]
+        public string OpenAIBaseUrl { get; set; } = string.Empty;
+
+        [DisplayName("翻译接口密钥")]
+        [Description("填上面接口的 API Key。")]
+        public string OpenAIApiKey { get; set; } = string.Empty;
+
+        [DisplayName("翻译模型")]
+        [Description("模型名，例如 gpt-4o-mini，或你自己网关里的模型名。")]
+        public string OpenAIModel { get; set; } = string.Empty;
+
+        [DisplayName("对照表文件路径")]
+        [Description("演员名到 babepedia 资料页的人工映射表。留空=用插件配置目录下的 babepedia-overrides.json（推荐留空）。")]
+        public string OverridesPath { get; set; } = string.Empty;
+
+        [DisplayName("每次运行上限")]
+        [Description("单次自动运行最多处理多少个演员，0 = 不限。")]
+        public int MaxPerRun { get; set; } = 0;
+
+        [DisplayName("只匹配不写入")]
+        [Description("开启后只打印会怎么改，不真正写头像和简介，用来先看效果。")]
         public bool DryRun { get; set; } = false;
 
-        /// <summary>写调试日志（翻译失败等）</summary>
+        [DisplayName("调试日志")]
+        [Description("把抓取和翻译的细节写进插件配置目录下的 babepedia-debug.log。")]
         public bool DebugLog { get; set; } = false;
-
-        /// <summary>每次运行的处理上限，0=不限</summary>
-        public int MaxPerRun { get; set; } = 0;
     }
 }

@@ -23,7 +23,7 @@ namespace BabepediaEnricher
     /// </summary>
     public class BabepediaImageService : IService, IRequiresRequest
     {
-        private const string CacheDir = "/var/lib/emby/cache/babepedia-images";
+        private static string CacheDir => Paths.Cache("babepedia-images");
         private readonly IHttpResultFactory _resultFactory;
         private readonly MediaBrowser.Model.Logging.ILogger _log;
 

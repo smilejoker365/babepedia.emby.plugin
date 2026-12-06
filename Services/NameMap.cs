@@ -13,7 +13,7 @@ namespace BabepediaEnricher.Services
     /// </summary>
     public static class NameMap
     {
-        public const string DefaultPath = "/var/lib/emby/plugins/configurations/babepedia-overrides.json";
+        public static string DefaultPath => Paths.Config("babepedia-overrides.json");
 
         public static string Path
         {

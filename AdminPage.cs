@@ -24,8 +24,8 @@ namespace BabepediaEnricher
     public static class AdminPage
     {
         public const int Port = 18083;
-        private const string TokenPath = "/var/lib/emby/plugins/configurations/babepedia-admin-token.txt";
-        private const string HtmlPath = "/var/lib/emby/plugins/configurations/babepedia-admin.html";
+        private static string TokenPath => Paths.Config("babepedia-admin-token.txt");
+        private static string HtmlPath => Paths.Config("babepedia-admin.html");
 
         private static HttpListener _listener;
         private static ILogger _log;

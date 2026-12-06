@@ -12,7 +12,7 @@ namespace BabepediaEnricher.Services
     /// </summary>
     public static class IgnoreList
     {
-        public const string DefaultPath = "/var/lib/emby/plugins/configurations/babepedia-ignore.json";
+        public static string DefaultPath => Paths.Config("babepedia-ignore.json");
 
         public static HashSet<string> Load()
         {

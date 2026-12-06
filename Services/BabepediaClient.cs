@@ -104,7 +104,7 @@ namespace BabepediaEnricher.Services
         {
             try
             {
-                System.IO.File.AppendAllText("/var/lib/emby/plugins/configurations/babepedia-debug.log",
+                System.IO.File.AppendAllText(Paths.Config("babepedia-debug.log"),
                     DateTime.Now.ToString("HH:mm:ss") + " " + message + System.Environment.NewLine);
             }
             catch (Exception)

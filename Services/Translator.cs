@@ -55,7 +55,7 @@ namespace BabepediaEnricher.Services
             {
                 if (Plugin.Instance == null || !Plugin.Instance.Configuration.DebugLog) return;
                 var text = args == null || args.Length == 0 ? format : string.Format(format, args);
-                System.IO.File.AppendAllText("/var/lib/emby/plugins/configurations/babepedia-debug.log",
+                System.IO.File.AppendAllText(Paths.Config("babepedia-debug.log"),
                     DateTime.Now.ToString("HH:mm:ss") + " [translate] " + text + System.Environment.NewLine);
             }
             catch (Exception)

@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using BabepediaEnricher.Services;
 using MediaBrowser.Model.Logging;
 
 namespace BabepediaEnricher
@@ -16,8 +17,8 @@ namespace BabepediaEnricher
     public static class ImageProxy
     {
         public const int Port = 18999;
-        private const string CacheDir = "/var/lib/emby/cache/babepedia-images";
-        private const string TokenPath = "/var/lib/emby/plugins/configurations/babepedia-img-token.txt";
+        private static string CacheDir => Paths.Cache("babepedia-images");
+        private static string TokenPath => Paths.Config("babepedia-img-token.txt");
 
         private static HttpListener _listener;
         private static ILogger _log;
