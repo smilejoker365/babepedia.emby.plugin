@@ -79,6 +79,34 @@ namespace BabepediaEnricher.Services
             return person != null && HasCjk(person.Overview) && HasPrimaryImage(person);
         }
 
+        /// <summary>映射值（可能是网址、/babe/xxx，也可能只是名字）对应的资料页 slug。</summary>
+        private static string ExpectedSlug(string target)
+        {
+            var slug = BabepediaClient.ExtractSlug(target);
+            if (!string.IsNullOrWhiteSpace(slug)) return slug;
+            return (target ?? string.Empty).Trim().Replace(' ', '_');
+        }
+
+        /// <summary>已经按这个资料页补全过：有头像、中文简介，且条目里记录的 babepedia slug 与映射目标一致。</summary>
+        private static bool AlreadyApplied(Person person, string expectedSlug)
+        {
+            if (person == null || string.IsNullOrWhiteSpace(expectedSlug)) return false;
+            if (!IsComplete(person)) return false;
+            try
+            {
+                if (person.ProviderIds == null) return false;
+                string applied;
+                if (!person.ProviderIds.TryGetValue("Babepedia", out applied)) return false;
+                var a = BabepediaClient.Normalize(applied);
+                var e = BabepediaClient.Normalize(expectedSlug);
+                return a.Length > 0 && string.Equals(a, e, StringComparison.Ordinal);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         /// <summary>手动识别/刷新后补一次；已补完的直接跳过，避免无限循环。</summary>
         public async Task<string> EnrichOneAsync(Person person, CancellationToken ct, bool force = false)
         {
@@ -94,6 +122,9 @@ namespace BabepediaEnricher.Services
             // 有映射的演员一律按映射目标重抓（名字/资料可能之前抓错过）
             if (!forced && !force && HasCjk(person.Name)) return "skip-cjk";
             if (!forced && !force && IsComplete(person)) return "skip-done";
+
+            // 映射命中且已经按同一资料页补全过：不必重复抓取；手动「重新抓取」带 force=true，仍然强制
+            if (!force && forced && AlreadyApplied(person, ExpectedSlug(target))) return "skip-done";
 
             var id = person.InternalId;
             if (!force && Recent.TryGetValue(id, out var at) && (DateTime.UtcNow - at).TotalMinutes < 30) return "cooldown";
@@ -446,6 +477,15 @@ namespace BabepediaEnricher.Services
                 {
                     var target = NameMap.Lookup(map, person.Name);
                     var forced = target != null;
+
+                    // 映射命中、但已经按同一个资料页补全过（头像 + 中文简介 + 记录里的 slug 一致）：
+                    // 这一轮没有事情可做，直接跳过，不请求 babepedia。否则每轮巡检都会把这批人重抓一遍。
+                    if (forced && AlreadyApplied(person, ExpectedSlug(target)))
+                    {
+                        stats.Skipped++;
+                        continue;
+                    }
+
                     BabeProfile profile = null;
 
                     if (target != null)
