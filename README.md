@@ -1,5 +1,7 @@
 # Babepedia Enricher for Emby
 
+> 非官方插件，与 babepedia.com 无隶属关系。插件图标使用 babepedia.com 的品牌标识，仅用于说明数据来源。
+
 给 Emby 的欧美演员补全 Babepedia 资料：中文简介、头像、别名，并提供一张可手工纠错的「演员对照表」网页。
 
 ## 功能

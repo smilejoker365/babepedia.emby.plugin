@@ -1,12 +1,14 @@
 using System;
+using System.IO;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Plugins;
+using MediaBrowser.Model.Drawing;
 
 namespace BabepediaEnricher
 {
-    public class Plugin : BasePluginSimpleUI<PluginConfiguration>
+    public class Plugin : BasePluginSimpleUI<PluginConfiguration>, IHasThumbImage
     {
         public static Plugin Instance { get; private set; }
 
@@ -32,5 +34,9 @@ namespace BabepediaEnricher
         public override Guid Id => Guid.Parse("7a3f2c11-2f6d-4a51-9c8e-1b5f0a6d9e42");
 
         public PluginConfiguration Configuration => this.GetOptions();
+
+        public ImageFormat ThumbImageFormat => ImageFormat.Png;
+
+        public Stream GetThumbImage() => this.GetType().Assembly.GetManifestResourceStream($"{this.GetType().Namespace}.Resources.logo.png");
     }
 }
