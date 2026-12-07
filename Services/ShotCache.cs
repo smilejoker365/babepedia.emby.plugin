@@ -59,10 +59,29 @@ namespace BabepediaEnricher.Services
         {
             try
             {
-                var file = Path.Combine(Dir, Safe(name) + "-" + index + ".jpg");
-                if (!File.Exists(file)) return null;
-                var cached = File.ReadAllBytes(file);
-                return cached.Length >= 2048 ? cached : null;
+                var key = Safe(name);
+                if (string.IsNullOrEmpty(key)) return null;
+
+                var file = Path.Combine(Dir, key + "-" + index + ".jpg");
+                if (File.Exists(file))
+                {
+                    var cached = File.ReadAllBytes(file);
+                    if (cached.Length >= 2048) return cached;
+                }
+
+                // 旧版按原样保留空格写过一份，读的时候兜底认一下，下次写入会归到新键
+                var legacy = LegacySafe(name);
+                if (!string.Equals(legacy, key, StringComparison.Ordinal) && !string.IsNullOrEmpty(legacy))
+                {
+                    var old = Path.Combine(Dir, legacy + "-" + index + ".jpg");
+                    if (File.Exists(old))
+                    {
+                        var cached = File.ReadAllBytes(old);
+                        if (cached.Length >= 2048) return cached;
+                    }
+                }
+
+                return null;
             }
             catch (Exception)
             {
@@ -75,7 +94,21 @@ namespace BabepediaEnricher.Services
             try
             {
                 Directory.CreateDirectory(Dir);
-                File.WriteAllBytes(Path.Combine(Dir, Safe(name) + "-" + index + ".jpg"), bytes);
+                var key = Safe(name);
+                if (string.IsNullOrEmpty(key)) return;
+
+                File.WriteAllBytes(Path.Combine(Dir, key + "-" + index + ".jpg"), bytes);
+
+                // 空格版与下划线版是同一张图，只留一个文件，别把缓存和下载量翻倍
+                var legacy = LegacySafe(name);
+                if (!string.Equals(legacy, key, StringComparison.Ordinal) && !string.IsNullOrEmpty(legacy))
+                {
+                    var old = Path.Combine(Dir, legacy + "-" + index + ".jpg");
+                    if (File.Exists(old))
+                    {
+                        try { File.Delete(old); } catch (Exception) { }
+                    }
+                }
             }
             catch (Exception)
             {
@@ -228,8 +261,37 @@ namespace BabepediaEnricher.Services
             return SquareCrop.Apply(raw, Settings.Load());
         }
 
-        /// <summary>文件名安全化，与旧缓存命名保持一致。</summary>
+        /// <summary>
+        /// 缓存文件名：空格、下划线、标点一律收成单个下划线，去掉首尾的下划线。
+        /// 这样「Melanie Marie」和「Melanie_Marie」是同一个键，一张图只落一个文件。
+        /// </summary>
         public static string Safe(string s)
+        {
+            var src = s ?? string.Empty;
+            var sb = new System.Text.StringBuilder(src.Length);
+            var lastSep = false;
+            foreach (var ch in src)
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '-')
+                {
+                    sb.Append(ch);
+                    lastSep = false;
+                    continue;
+                }
+
+                if (!lastSep)
+                {
+                    sb.Append('_');
+                    lastSep = true;
+                }
+            }
+
+            while (sb.Length > 0 && sb[sb.Length - 1] == '_') sb.Length--;
+            return sb.ToString();
+        }
+
+        /// <summary>旧版命名（保留空格），只用来认以前的缓存文件。</summary>
+        private static string LegacySafe(string s)
         {
             var chars = (s ?? string.Empty).ToCharArray();
             for (var i = 0; i < chars.Length; i++)
@@ -241,6 +303,58 @@ namespace BabepediaEnricher.Services
             }
 
             return new string(chars);
+        }
+
+        /// <summary>
+        /// 把旧缓存里「同一张图存了两份」的文件合成一个键（空格版改名/删掉）。
+        /// 返回处理掉的重复文件数，只在后台抓图开始时跑一次。
+        /// </summary>
+        public static int CleanupLegacyDuplicates()
+        {
+            var n = 0;
+            try
+            {
+                if (!Directory.Exists(Dir)) return 0;
+                foreach (var path in Directory.GetFiles(Dir, "*.jpg"))
+                {
+                    try
+                    {
+                        var file = Path.GetFileName(path);
+                        var dash = file.LastIndexOf('-');
+                        if (dash <= 0) continue;
+
+                        var tail = file.Substring(dash + 1);            // 例如 "2.jpg"
+                        if (!tail.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)) continue;
+                        var digits = tail.Substring(0, tail.Length - 4);
+                        int idx;
+                        if (!int.TryParse(digits, out idx) || idx < 1) continue;
+
+                        var namePart = file.Substring(0, dash);
+                        var key = Safe(namePart);
+                        if (string.IsNullOrEmpty(key) || string.Equals(key, namePart, StringComparison.Ordinal)) continue;
+
+                        var canonical = Path.Combine(Dir, key + "-" + idx + ".jpg");
+                        if (File.Exists(canonical))
+                        {
+                            File.Delete(path);                       // 两份同一张图，留标准键那份
+                        }
+                        else
+                        {
+                            File.Move(path, canonical);              // 只有旧键，改名归位
+                        }
+
+                        n++;
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return n;
         }
     }
 }

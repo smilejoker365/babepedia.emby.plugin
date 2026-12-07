@@ -168,8 +168,8 @@ namespace BabepediaEnricher.Services
                             lock (Gate) { Pending.Remove(key); }
                         }
 
-                        // 插队的（页面正在看的）立刻接着补，普通队列慢慢来，别把 babepedia 惹毛
-                        if (Priority.IsEmpty) await Task.Delay(700).ConfigureAwait(false);
+                        // 插队的（刚加进对照表 / 页面正在看的）稍快一点补，普通队列慢慢来，别把 babepedia 惹毛
+                        await Task.Delay(Priority.IsEmpty ? 700 : 250).ConfigureAwait(false);
                     }
                 }
                 catch (Exception)

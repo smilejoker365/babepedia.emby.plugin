@@ -190,6 +190,14 @@ namespace BabepediaEnricher
                         Write(ctx, 200, "application/json; charset=utf-8", RecropStatus());
                         return;
 
+                    case "/api/warm":
+                        Write(ctx, 200, "application/json; charset=utf-8", StartWarmAll());
+                        return;
+
+                    case "/api/warmstatus":
+                        Write(ctx, 200, "application/json; charset=utf-8", WarmAllStatus());
+                        return;
+
                     case "/api/verifyall":
                         Write(ctx, 200, "application/json; charset=utf-8", StartVerifyAll(req.QueryString["force"]));
                         return;
@@ -241,10 +249,16 @@ namespace BabepediaEnricher
                                 _log.Warn(string.Format("头像换图失败: {0} 第 {1} 张（耗时 {2:F1} 秒）: {3}",
                                     nm, idx, sw.Elapsed.TotalSeconds, err));
                             }
+                            // 手动换图时直接把「这次用的是人脸还是固定规则、为什么」带回页面，省得翻日志
+                            var crop = string.Equals(SquareCrop.LastMode, "face", StringComparison.Ordinal) ? "face" : "rule";
+                            var cropReason = SquareCrop.LastRuleReason;
+                            var cropJson = ",\"crop\":\"" + crop + "\""
+                                           + (string.IsNullOrEmpty(cropReason) ? string.Empty
+                                               : ",\"cropReason\":\"" + MiniJson.Escape(cropReason) + "\"");
                             Write(ctx, 200, "application/json; charset=utf-8",
                                 err == null
-                                    ? "{\"ok\":true,\"index\":" + idx + "}"
-                                    : "{\"ok\":false,\"error\":\"" + MiniJson.Escape(err) + "\"}");
+                                    ? "{\"ok\":true,\"index\":" + idx + cropJson + "}"
+                                    : "{\"ok\":false,\"error\":\"" + MiniJson.Escape(err) + "\"" + cropJson + "}");
                         }
                         return;
 
@@ -326,7 +340,7 @@ namespace BabepediaEnricher
         }
 
         /// <summary>页面版本读不出来时的兜底目标版本。</summary>
-        private const int FallbackPageVersion = 37;
+        private const int FallbackPageVersion = 38;
 
         /// <summary>从页面文本里读 babepediaPageVersion=N；读不到当 0，比任何目标版本都旧。</summary>
         private static int PageVersionOf(string html)
@@ -512,8 +526,29 @@ namespace BabepediaEnricher
                 clean[k] = v;
             }
 
+            var before = NameMap.Load();
             NameMap.Save(clean);
             if (_log != null) _log.Info("演员对照表已保存: {0} 条", clean.Count);
+
+            // 这次新加进对照表的演员：立刻排队抓主图（插队），以后缩略图和裁剪直接走缓存
+            try
+            {
+                var added = clean.Where(x => !before.ContainsKey(x.Key)).ToList();
+                foreach (var kv in added)
+                {
+                    var slug = BabepediaClient.ExtractSlug(kv.Value);
+                    ThumbWarmer.Enqueue(kv.Key, string.IsNullOrWhiteSpace(slug) ? null : slug, 1, true);
+                }
+
+                if (added.Count > 0 && _log != null)
+                {
+                    _log.Info(string.Format("新增对照表 {0} 位，已排队抓图: {1}", added.Count,
+                        string.Join("、", added.Take(8).Select(x => x.Key))));
+                }
+            }
+            catch (Exception)
+            {
+            }
 
             // 保存后立刻重算「还没补到资料」名单，刚填过的演员不会再出现在列表里
             EnsureMissing(true);
@@ -760,6 +795,152 @@ namespace BabepediaEnricher
         /// 把库里已有 babepedia 资料页的演员头像按当前裁剪设置重写一遍。
         /// 后台异步跑，接口立刻返回；进度看日志。dry=1 时只统计不写入。
         /// </summary>
+        private static int _warmRunning;
+        private static int _warmTotal, _warmDone, _warmOk, _warmSkip, _warmNoImage, _warmFailed;
+        private static string _warmState = "未开始";
+        private static string _warmCurrent = string.Empty;
+
+        /// <summary>
+        /// 把对照表里所有已填网址的演员照片抓进本地缓存（1-4 张），抓过的跳过。
+        /// 之后页面缩略图和重裁都直接走缓存，不再现场抓外网。
+        /// </summary>
+        public static string StartWarmAll()
+        {
+            if (Interlocked.CompareExchange(ref _warmRunning, 1, 0) == 1)
+            {
+                return "{\"ok\":false,\"error\":\"已经在抓图，等它跑完\"}";
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    _warmTotal = _warmDone = _warmOk = _warmSkip = _warmNoImage = _warmFailed = 0;
+                    _warmState = "准备中";
+                    _warmCurrent = string.Empty;
+
+                    var map = NameMap.Load();
+                    var items = map.Where(x => !string.IsNullOrWhiteSpace(x.Value))
+                                   .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+                                   .ToList();
+                    _warmTotal = items.Count;
+                    _warmState = "抓图中";
+                    if (_log != null)
+                    {
+                        var dupes = ShotCache.CleanupLegacyDuplicates();
+                        if (dupes > 0) _log.Info("缓存去重：合并掉 " + dupes + " 个重复文件（空格版与下划线版是同一张图）");
+                        _log.Info(string.Format("抓图开始：对照表 {0} 位演员，先补缓存", items.Count));
+                    }
+
+                    foreach (var kv in items)
+                    {
+                        _warmDone++;
+                        _warmCurrent = kv.Key;
+
+                        try
+                        {
+                            var slug = BabepediaClient.ExtractSlug(kv.Value);
+                            if (string.IsNullOrWhiteSpace(slug)) slug = kv.Value.Trim();
+
+                            var known = PicCount.Get(slug);
+                            var allCached = true;
+                            for (var i = 1; i <= 4; i++)
+                            {
+                                if (i > known && known > 0) break;
+                                if (ShotCache.TryGetCachedPic(slug, i) == null && ShotCache.TryGetCached(kv.Key, i) == null)
+                                {
+                                    allCached = false;
+                                    break;
+                                }
+                            }
+
+                            if (allCached && known > 0)
+                            {
+                                _warmSkip++;
+                                continue;
+                            }
+
+                            var profile = BabepediaClient.FetchSlugAsync(slug, CancellationToken.None).GetAwaiter().GetResult();
+                            if (profile == null)
+                            {
+                                _warmFailed++;
+                                continue;
+                            }
+
+                            var got = 0;
+                            var count = known;
+                            for (var i = 1; i <= 4; i++)
+                            {
+                                if (i > count && count > 0) break;   // 已经知道只有这么多张
+                                if (ShotCache.TryGetCachedPic(slug, i) != null || ShotCache.TryGetCachedPic(profile.Name, i) != null)
+                                {
+                                    got++;
+                                    continue;
+                                }
+
+                                var bytes = BabepediaClient.FetchShotAsync(profile, i, CancellationToken.None).GetAwaiter().GetResult();
+                                if (bytes == null)
+                                {
+                                    count = i - 1;                  // 这张没有，后面的也不用试了
+                                    break;
+                                }
+
+                                ShotCache.SavePic(slug, i, bytes);
+                                if (!string.IsNullOrWhiteSpace(profile.Name)) ShotCache.SavePic(profile.Name, i, bytes);
+                                got++;
+                                count = i;
+                            }
+
+                            if (count > 0) PicCount.Set(slug, count);
+                            if (got > 0) _warmOk++;
+                            else _warmNoImage++;
+                        }
+                        catch (Exception e)
+                        {
+                            _warmFailed++;
+                            if (_log != null) _log.Warn("抓图失败 " + kv.Key + ": " + e.Message);
+                        }
+
+                        if (_warmDone % 20 == 0 && _log != null)
+                        {
+                            _log.Info(string.Format("抓图进度 {0}/{1}：有图 {2}，跳过（已缓存）{3}，无图 {4}，失败 {5}",
+                                _warmDone, _warmTotal, _warmOk, _warmSkip, _warmNoImage, _warmFailed));
+                        }
+
+                        Thread.Sleep(300);
+                    }
+
+                    _warmState = "完成";
+                    if (_log != null) _log.Info(string.Format("抓图完成：共 {0} 位，有图 {1}，跳过（已缓存）{2}，无图 {3}，失败 {4}",
+                        _warmTotal, _warmOk, _warmSkip, _warmNoImage, _warmFailed));
+                }
+                catch (Exception e)
+                {
+                    _warmState = "出错: " + e.Message;
+                    if (_log != null) _log.Warn("抓图任务失败: " + e.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _warmRunning, 0);
+                }
+            });
+
+            return "{\"ok\":true,\"started\":true}";
+        }
+
+        private static string WarmAllStatus()
+        {
+            return "{\"ok\":true,\"running\":" + (_warmRunning == 1 ? "true" : "false")
+                   + ",\"total\":" + _warmTotal
+                   + ",\"done\":" + _warmDone
+                   + ",\"okCount\":" + _warmOk
+                   + ",\"skipped\":" + _warmSkip
+                   + ",\"noImage\":" + _warmNoImage
+                   + ",\"failed\":" + _warmFailed
+                   + ",\"current\":\"" + MiniJson.Escape(_warmCurrent ?? string.Empty) + "\""
+                   + ",\"state\":\"" + MiniJson.Escape(_warmState ?? string.Empty) + "\"}";
+        }
+
         private static string RecropStatus()
         {
             return "{\"ok\":true,\"running\":" + (_recropRunning == 1 ? "true" : "false")

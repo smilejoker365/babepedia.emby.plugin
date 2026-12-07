@@ -40,6 +40,7 @@ namespace BabepediaEnricher.Services
 
         // 一批里只打一次「人脸服务无响应」，免得几百行重复
         private bool _faceFallbackWarned;
+        private bool _lowScoreWarned;
 
         public Enricher(ILibraryManager library, IProviderManager providers, IDirectoryService dirs, ILogManager logs, IItemRepository repo = null)
         {
@@ -296,7 +297,15 @@ namespace BabepediaEnricher.Services
             if (_log != null)
             {
                 var viaFace = string.Equals(SquareCrop.LastMode, "face", StringComparison.Ordinal);
-                _log.Debug("头像裁剪方式: {0}（{1}）", viaFace ? "人脸" : "固定规则", person.Name);
+                // 每张走哪条路只有 debug 级别（几百张会刷屏）；分数过低这种会在批次里单独提醒一次
+                _log.Debug("头像裁剪方式: {0}（{1}）{2}", viaFace ? "人脸" : "固定规则", person.Name,
+                    viaFace || string.IsNullOrEmpty(SquareCrop.LastRuleReason) ? string.Empty : "，原因: " + SquareCrop.LastRuleReason);
+                if (!viaFace && !_lowScoreWarned && SquareCrop.LastRuleReason != null
+                    && SquareCrop.LastRuleReason.StartsWith("人脸检测分数过低", StringComparison.Ordinal))
+                {
+                    _lowScoreWarned = true;
+                    _log.Info("人脸检测分数过低，这批里遇到的先按固定规则裁: {0}（{1}）", person.Name, SquareCrop.LastRuleReason);
+                }
                 if (!viaFace && !_faceFallbackWarned && SquareCrop.LastRuleReason != null
                     && SquareCrop.LastRuleReason.StartsWith("人脸检测服务无响应", StringComparison.Ordinal))
                 {
@@ -616,6 +625,7 @@ namespace BabepediaEnricher.Services
 
             RecropTotal = jobs.Count;
             RecropDone = RecropOk = RecropFace = RecropRule = RecropNoImage = RecropFailed = RecropCache = RecropNet = 0;
+            var lowScoreStart = FaceDetector.LowScoreCount;
             RecropState = "裁剪中";
             if (_log != null)
             {
@@ -725,8 +735,11 @@ namespace BabepediaEnricher.Services
             RecropState = "完成";
 
             var msg = string.Format(
-                "重裁头像{0}：媒体库「{1}」，可重裁 {2} 位（忽略名单跳过 {3} 位），本次处理 {4}，成功 {5}（人脸 {6} / 规则 {7}，缓存 {8} / 下载 {9}），无图 {10}，失败 {11}，另有 {12} 位还没有 babepedia 页面",
-                dryRun ? "（dryRun，未写入）" : string.Empty, lib.Name, jobs.Count, ignored, done, ok, face, rule, fromCache, fromNet, noImage, failed, noPage);
+                "重裁头像{0}：媒体库「{1}」，可重裁 {2} 位（忽略名单跳过 {3} 位），本次处理 {4}，成功 {5}（人脸 {6} / 规则 {7}，缓存 {8} / 下载 {9}），无图 {10}，失败 {11}，另有 {12} 位还没有 babepedia 页面{13}",
+                dryRun ? "（dryRun，未写入）" : string.Empty, lib.Name, jobs.Count, ignored, done, ok, face, rule, fromCache, fromNet, noImage, failed, noPage,
+                FaceDetector.LowScoreCount - lowScoreStart > 0
+                    ? string.Format("；规则里 {0} 张是人脸检测分数过低回退的", FaceDetector.LowScoreCount - lowScoreStart)
+                    : string.Empty);
             if (_log != null) _log.Info(msg);
             return msg;
         }
@@ -989,6 +1002,8 @@ namespace BabepediaEnricher.Services
             _faceFallbackWarned = false;
             var faceStart = SquareCrop.FaceCount;
             var ruleStart = SquareCrop.RuleCount;
+            var lowScoreStart = FaceDetector.LowScoreCount;
+            _lowScoreWarned = false;
 
             long libId;
             if (!long.TryParse(cfg.LibraryId, out libId))
@@ -1324,9 +1339,11 @@ namespace BabepediaEnricher.Services
 
             var faceRun = SquareCrop.FaceCount - faceStart;
             var ruleRun = SquareCrop.RuleCount - ruleStart;
+            var lowScoreRun = FaceDetector.LowScoreCount - lowScoreStart;
             if (faceRun + ruleRun > 0)
             {
-                _log.Info("本次头像裁剪: 人脸 {0} 张 / 固定规则 {1} 张", faceRun, ruleRun);
+                _log.Info("本次头像裁剪: 人脸 {0} 张 / 固定规则 {1} 张{2}", faceRun, ruleRun,
+                    lowScoreRun > 0 ? "（其中 " + lowScoreRun + " 张是人脸检测分数过低、回退固定规则）" : string.Empty);
             }
 
             WriteReport(stats);

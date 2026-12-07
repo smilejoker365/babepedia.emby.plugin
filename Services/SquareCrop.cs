@@ -166,7 +166,8 @@ namespace BabepediaEnricher.Services
                         }
                         else
                         {
-                            LastRuleReason = "人脸检测服务无响应（" + serviceUrl + "）";
+                            // 分数过低 / 没检测到 / 服务无响应，都回退固定规则，并把真原因带进日志
+                            LastRuleReason = FaceDetector.LastReason ?? ("人脸检测服务无响应（" + serviceUrl + "）");
                         }
                     }
                     else
