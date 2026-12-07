@@ -84,6 +84,32 @@ namespace BabepediaEnricher.Services
         /// 没有映射时补一条「演员名 -> 资料页地址」，已有映射（含忽略大小写/标点的等价项）就不动。
         /// 返回是否真的新增。
         /// </summary>
+        /// <summary>从对照表里删掉某个演员（忽略大小写/标点的等价项一起删）。返回是否真的删了。</summary>
+        public static bool Remove(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            try
+            {
+                var map = Load();
+                var key = map.Keys.FirstOrDefault(k => string.Equals(k, name.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (key == null)
+                {
+                    // 名字写法有差异时再按等价比较找一次
+                    var norm = BabepediaClient.Normalize(name);
+                    key = map.Keys.FirstOrDefault(k => BabepediaClient.Normalize(k) == norm);
+                }
+
+                if (key == null) return false;
+                map.Remove(key);
+                Save(map);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public static bool TryAdd(string name, string target)
         {
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(target)) return false;

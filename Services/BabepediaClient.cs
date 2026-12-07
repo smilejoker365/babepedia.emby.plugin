@@ -240,6 +240,20 @@ namespace BabepediaEnricher.Services
         }
 
         /// <summary>按资料页 slug 抓，不校验 h1 和输入是否同名（用于人工指定的网址）。</summary>
+        /// <summary>
+        /// babepedia 找不到演员时会跳到搜索结果页，标题是 “Results for 'XXX'”，
+        /// 那不是资料页，不能当成演员资料用（否则校验会被假通过）。
+        /// </summary>
+        public static bool IsSearchPage(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            var t = title.Trim();
+            if (t.StartsWith("Results for", StringComparison.OrdinalIgnoreCase)) return true;
+            if (t.StartsWith("No results", StringComparison.OrdinalIgnoreCase)) return true;
+            if (t.IndexOf("Search results", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
         public static async Task<BabeProfile> FetchSlugAsync(string slug, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(slug)) return null;
@@ -256,6 +270,13 @@ namespace BabepediaEnricher.Services
             var title = h1.Success ? StripTags(h1.Groups[1].Value) : string.Empty;
             if (string.IsNullOrWhiteSpace(title)) return null;
 
+            if (IsSearchPage(title))
+            {
+                LastStatus = 404;
+                LastError = "babepedia 上没有这个演员（只返回了搜索结果）";
+                return null;
+            }
+
             var profile = Parse(page, title, slug);
             Cache[key] = new CacheEntry { Profile = profile, At = DateTime.UtcNow };
             return profile;
@@ -268,6 +289,12 @@ namespace BabepediaEnricher.Services
 
             var h1 = Regex.Match(page, @"<h1[^>]*>(.*?)</h1>", RegexOptions.Singleline);
             var title = h1.Success ? StripTags(h1.Groups[1].Value) : string.Empty;
+            if (IsSearchPage(title))
+            {
+                LastStatus = 404;
+                LastError = "babepedia 上没有这个演员（只返回了搜索结果）";
+                return null;
+            }
             if (Normalize(title) != Normalize(name))
             {
                 Dbg("h1 mismatch name=" + name + " h1=" + title);

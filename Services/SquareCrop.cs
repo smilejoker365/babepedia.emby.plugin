@@ -45,31 +45,32 @@ namespace BabepediaEnricher.Services
         }
 
         /// <summary>
-        /// 启动自检：拿内嵌的插件图标走一遍「解码→裁剪→编码」，用来确认 ImageSharp 在运行时真的能加载。
-        /// 返回一句可写进日志的结果，不抛异常。
+        /// 启动自检：现场合成一张 300×400 的竖图，走一遍「编码→解码→裁剪→缩放」，
+        /// 用来确认 ImageSharp 在运行时真的能加载、能裁出正方形。返回一句可写进日志的结果，不抛异常。
         /// </summary>
         public static string SelfTest()
         {
             try
             {
-                using (var stream = typeof(SquareCrop).Assembly.GetManifestResourceStream("BabepediaEnricher.Resources.logo.png"))
+                var cfg = new PluginConfiguration();
+                byte[] input;
+                using (var canvas = new Image<Rgba32>(300, 400))
                 {
-                    if (stream == null) return "失败：找不到内嵌图标资源";
-
                     using (var ms = new MemoryStream())
                     {
-                        stream.CopyTo(ms);
-                        var cfg = new PluginConfiguration();
-                        var before = AppliedCount;
-                        var output = Apply(ms.ToArray(), cfg);
-                        if (output == null || output.Length == 0) return "失败：裁剪返回空";
-                        if (AppliedCount == before) return "失败：" + (LastError ?? "未执行裁剪");
-
-                        using (var img = Image.Load(output))
-                        {
-                            return string.Format("OK（ImageSharp 可用，输出 {0}×{1}，{2} 字节）", img.Width, img.Height, output.Length);
-                        }
+                        canvas.SaveAsJpeg(ms, new JpegEncoder { Quality = 80 });
+                        input = ms.ToArray();
                     }
+                }
+
+                var output = Apply(input, cfg);
+                if (output == null || output.Length == 0) return "失败：裁剪返回空";
+
+                using (var img = Image.Load(output))
+                {
+                    if (img.Width != img.Height) return string.Format("失败：输出不是正方形（{0}×{1}）", img.Width, img.Height);
+
+                    return string.Format("OK（ImageSharp 可用，300×400 → {0}×{0}，{1} 字节）", img.Width, output.Length);
                 }
             }
             catch (Exception e)
@@ -78,7 +79,52 @@ namespace BabepediaEnricher.Services
             }
         }
 
+        /// <summary>把小图缩到指定边长（对照表缩略图用），失败原样返回。</summary>
+        public static byte[] ResizeJpeg(byte[] source, int size)
+        {
+            if (source == null || source.Length == 0 || size <= 0) return source;
+            try
+            {
+                using (var image = Image.Load<Rgba32>(source))
+                {
+                    if (image.Width == size && image.Height == size) return source;
+                    image.Mutate(ctx => ctx.Resize(size, size));
+                    using (var ms = new MemoryStream())
+                    {
+                        image.SaveAsJpeg(ms, new JpegEncoder { Quality = 84 });
+                        return ms.ToArray();
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return source;
+            }
+        }
+
         /// <summary>按设置裁成正方形并缩放，输出 JPEG；关闭、解码失败或参数异常时返回原字节。</summary>
+        /// <summary>最近一次裁剪用的方式：face / rule，便于日志确认人脸服务是否生效。</summary>
+        public static string LastMode = "rule";
+
+        /// <summary>以人脸为中心算正方形框：边长约脸宽的 2.6 倍，且不小于画面的 45%。</summary>
+        public static Rectangle FaceBox(int width, int height, double fx, double fy, double fw, double fh)
+        {
+            if (width <= 0 || height <= 0 || fw <= 0 || fh <= 0) return Rectangle.Empty;
+
+            var minSide = Math.Min(width, height);
+            var side = Math.Max(fw * 2.6, minSide * 0.45);
+            side = Math.Min(side, minSide);
+            if (side < 8) return Rectangle.Empty;
+
+            var cx = fx + fw / 2.0;
+            var cy = fy + fh / 2.0 - side * 0.06;
+
+            var left = Math.Max(0, Math.Min(width - side, cx - side / 2.0));
+            var top = Math.Max(0, Math.Min(height - side, cy - side / 2.0));
+
+            return new Rectangle((int)Math.Round(left), (int)Math.Round(top), (int)Math.Round(side), (int)Math.Round(side));
+        }
+
         public static byte[] Apply(byte[] source, PluginConfiguration cfg)
         {
             if (source == null || source.Length == 0) return source;
@@ -92,7 +138,30 @@ namespace BabepediaEnricher.Services
             {
                 using (var image = Image.Load<Rgba32>(source))
                 {
-                    var box = Box(image.Width, image.Height, zoom, top);
+                    // 已经是正方形就不再裁：这层可能被调用两次（图路由 + 下载回调），必须幂等
+                    if (image.Width == image.Height)
+                    {
+                        return source;
+                    }
+
+                    // 优先用独立服务检测到的人脸，失败再回退到固定规则
+                    var box = Rectangle.Empty;
+                    var serviceUrl = FaceDetector.Resolve(cfg.FaceDetectorUrl);
+                    if (!string.IsNullOrWhiteSpace(serviceUrl))
+                    {
+                        var face = FaceDetector.Detect(source, serviceUrl);
+                        if (face != null)
+                        {
+                            box = FaceBox(image.Width, image.Height, face[0], face[1], face[2], face[3]);
+                            LastMode = "face";
+                        }
+                    }
+
+                    if (box.Width <= 0)
+                    {
+                        box = Box(image.Width, image.Height, zoom, top);
+                        LastMode = "rule";
+                    }
                     if (box.Width <= 0) return source;
 
                     // 比例和尺寸都没必要动的时候原样返回，省一次重编码

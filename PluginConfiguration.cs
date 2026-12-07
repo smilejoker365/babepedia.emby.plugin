@@ -95,6 +95,10 @@ namespace BabepediaEnricher
         [Description("把 babepedia 的竖版照片裁成正方形再当头像，脸更大更居中。关闭则按原图写。")]
         public bool SquareAvatar { get; set; } = true;
 
+        [DisplayName("人脸检测服务地址")]
+        [Description("单独部署的人脸检测服务，例如 http://127.0.0.1:8790。留空则自动探测本机 8790；探测不到就用固定规则裁剪。")]
+        public string FaceDetectorUrl { get; set; } = string.Empty;
+
         [DisplayName("裁剪缩放")]
         [Description("0.5–1.0。1.0 = 取满画面宽度；越小越放大脸部（0.78 为实测默认值）。")]
         public double AvatarCropZoom { get; set; } = 0.78;

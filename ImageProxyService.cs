@@ -42,28 +42,22 @@ namespace BabepediaEnricher
                 var idx = request.Index < 1 ? 1 : request.Index;
                 var name = request.Name ?? string.Empty;
 
-                // 名字大小写可能和官网不一致（Emby 里是 "Hazel moore"、官网是 "Hazel Moore"），先解析成官网写法
-                var profile = BabepediaClient.FetchAsync(name, CancellationToken.None).GetAwaiter().GetResult();
-                if (profile != null && !string.IsNullOrWhiteSpace(profile.Name)) name = profile.Name;
-                if (_log != null) _log.Info("取图 {0} #{1}", name, idx);
-                var file = Path.Combine(CacheDir, Safe(name) + "-" + idx + ".jpg");
-
-                if (!File.Exists(file) || new FileInfo(file).Length < 2048)
+                string official;
+                var content = ShotCache.Get(name, idx, out official);
+                if (content == null || content.Length == 0)
                 {
-                    var suffix = idx == 1 ? string.Empty : idx.ToString();
-                    var url = "https://www.babepedia.com/pics/" + Uri.EscapeDataString(name) + suffix + ".jpg";
-                    var bytes = BabepediaClient.FetchImageAsync(url, CancellationToken.None).GetAwaiter().GetResult();
-                    if (bytes == null || bytes.Length == 0)
-                    {
-                        return Task.FromResult<object>(null);
-                    }
-
-                    Directory.CreateDirectory(CacheDir);
-                    File.WriteAllBytes(file, bytes);
+                    return Task.FromResult<object>(null);
                 }
 
-                var content = File.ReadAllBytes(file);
-                var stream = new MemoryStream(content);
+                // Emby 选「远程图片」时会直接按这个路由取图并落盘，裁剪必须在这里做，
+                // 否则拿到的还是竖版原图。缓存里始终留原图，每次按当前设置裁。
+                var cropped = SquareCrop.Apply(content, Settings.Load());
+                if (!ReferenceEquals(cropped, content) && _log != null)
+                {
+                    _log.Info("远程图片已裁方: {0} #{1}", official, idx);
+                }
+
+                var stream = new MemoryStream(cropped);
                 return Task.FromResult(_resultFactory.GetResult(Request, stream, "image/jpeg", null));
             }
             catch (Exception)
@@ -85,18 +79,5 @@ namespace BabepediaEnricher
             }
         }
 
-        private static string Safe(string s)
-        {
-            var chars = (s ?? string.Empty).ToCharArray();
-            for (var i = 0; i < chars.Length; i++)
-            {
-                if (!char.IsLetterOrDigit(chars[i]) && chars[i] != '-' && chars[i] != '_' && chars[i] != ' ')
-                {
-                    chars[i] = '_';
-                }
-            }
-
-            return new string(chars);
-        }
     }
 }

@@ -1,0 +1,1431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<!-- babepediaPageVersion=34 -->
+<!-- babepediaNativeAvatar 标记：告诉插件这是自带页面，别再注入旧的缩略图脚本 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Babepedia 演员对照表</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:14px 14px 108px; background:#0f1012; color:#e9e9ea;
+         font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  h1 { font-size:19px; margin:2px 0 6px; }
+  h2 { font-size:16px; margin:26px 0 6px; }
+  .hint { color:#96979c; font-size:13px; line-height:1.55; margin:6px 0 12px; }
+  .bar { position:sticky; top:0; z-index:5; background:#0f1012; padding:10px 0 10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; border-bottom:1px solid #1f2023; }
+  button { background:#2f6ee0; color:#fff; border:0; border-radius:9px; padding:9px 14px; font-size:14px; }
+  button:active { opacity:.75; }
+  button.ghost { background:#26282c; }
+  button.small { padding:4px 9px; font-size:12px; border-radius:7px; }
+  .tip { font-size:12px; color:#7bd88f; }
+  .tip.bad { color:#f28b82; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { text-align:left; font-weight:500; font-size:12px; color:#8b8d92; padding:6px 4px; border-bottom:1px solid #26272b; }
+  td { padding:7px 4px; border-bottom:1px solid #1c1d20; vertical-align:middle; }
+  input[type=text] { width:100%; background:#17181b; border:1px solid #2b2d31; color:#eee; padding:8px 9px;
+                     border-radius:8px; font-size:14px; }
+  input[type=text]:focus { outline:none; border-color:#3d6fd1; }
+  .st { font-size:11px; color:#7bd88f; display:block; margin-top:3px; word-break:break-all; }
+  .st.bad { color:#f28b82; }
+  .cnt { color:#8b8d92; font-size:12px; font-weight:400; }
+  #filter { margin:4px 0 8px; }
+  .name { word-break:break-all; }
+  .missing td { font-size:13px; }
+  .foot { margin-top:26px; color:#6e7076; font-size:12px; line-height:1.6; }
+  .bottombar { position:fixed; left:0; right:0; bottom:0; z-index:20; display:flex; gap:8px;
+               padding:9px 14px calc(9px + env(safe-area-inset-bottom));
+               background:rgba(15,16,18,.94); border-top:1px solid #24262a; backdrop-filter:blur(8px); }
+  .bottombar button { flex:1; padding:11px 10px; }
+  details#mapBox { border:1px solid #202226; border-radius:10px; padding:0 10px; margin:4px 0 2px; }
+  details#mapBox > summary { cursor:pointer; padding:10px 2px; font-size:14px; color:#c9cacd; }
+  details#mapBox[open] > summary { border-bottom:1px solid #1c1d20; margin-bottom:6px; }
+  details#filledBox { border-top:1px dashed #26282c; margin-top:6px; }
+  details#filledBox > summary { cursor:pointer; padding:8px 2px; font-size:13px; color:#8b8d92; }
+tr.autofill td{background:rgba(240,180,60,.07)}
+tr.locked input[type=text]{background:#131417;color:#a9abaf;border-color:#222429}
+td.ops{white-space:nowrap}
+td.ops button{margin-left:4px}
+tr.badrow td{background:rgba(242,139,130,.10)}
+
+/* 手机竖屏：表格改成一行一块，名字、网址各占一行，按钮靠右下，不再挤到框外 */
+@media (max-width: 640px) {
+  #mapTable, #mapFilledTable, #missTable,
+  #mapTable tbody, #mapFilledTable tbody, #missTable tbody { display: block; width: 100%; }
+  #mapTable thead, #mapFilledTable thead, #missTable thead { display: none; }
+  #mapTable tbody tr, #mapFilledTable tbody tr, #missTable tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 8px;
+    row-gap: 5px;
+    padding: 9px 0;
+    border-bottom: 1px solid #23252a;
+  }
+  #mapTable tbody td, #mapFilledTable tbody td, #missTable tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+    width: auto;
+  }
+  #mapTable tbody td:nth-child(1), #mapFilledTable tbody td:nth-child(1) { grid-column: 1 / -1; }
+  #mapTable tbody td:nth-child(2), #mapFilledTable tbody td:nth-child(2) { grid-column: 1 / -1; }
+  #mapTable tbody td:nth-child(3), #mapFilledTable tbody td:nth-child(3) { grid-column: 1; align-self: center; }
+  #mapTable tbody td:nth-child(4), #mapFilledTable tbody td:nth-child(4) { grid-column: 2; justify-self: end; align-self: center; }
+  #missTable tbody td:nth-child(1) { grid-column: 1 / -1; }
+  #missTable tbody td:nth-child(2), #missTable tbody td:nth-child(3) { grid-column: 1; display: inline-block; margin-right: 8px; color: #8b8d92; font-size: 12px; }
+  #missTable tbody td:nth-child(4) { grid-column: 2; justify-self: end; align-self: center; }
+  td.ops { white-space: nowrap; }
+}
+
+.np-row{display:flex;align-items:center;gap:8px;padding:5px 2px;border-bottom:1px solid #1c1d20}
+.np-name{flex:1;font-size:14px;word-break:break-all}
+#noPageRows{max-height:320px;overflow:auto;margin-top:6px;border-top:1px solid #202226}
+.av-row{display:flex;align-items:center;gap:12px;padding:6px 2px;border-bottom:1px solid #1c1d20}
+.av-name{flex:1;font-size:14px;word-break:break-all}
+.av-img{width:120px;height:120px;object-fit:cover;border-radius:12px;border:1px solid #333;background:#1b1c1f;cursor:pointer;flex:none}
+.av-img:active{opacity:.7}
+.av-st{font-size:12px;color:#8b8d92;width:110px;flex:none;text-align:right;line-height:1.4}
+</style>
+</head>
+<body>
+<h1>Babepedia 演员对照表</h1>
+<p class="hint">
+  左边填 Emby 里现在的名字，右边填 babepedia 上的名字或资料页网址（例如
+  <code>https://www.babepedia.com/babe/Lady_Dee</code>）。保存并应用后，插件会把演员改成官网名字；
+  如果这个媒体库里已经有同名演员，会把影片合并到已有条目上，不产生重复。
+</p>
+
+<div class="bar">
+  <button onclick="addRow()">＋ 添加一行</button>
+  <button onclick="save(true)">保存并立即应用</button>
+  <button class="ghost" onclick="save(false)">只保存</button>
+  <button class="ghost" onclick="recropAll()">重裁全部头像</button>
+  <button class="ghost" onclick="verifyAllFilled()">校验全部网址</button>
+  <button class="ghost" onclick="verifyAllFilled(true)">强制重校</button>
+  <span id="tip" class="tip"></span>
+</div>
+
+<details id="mapBox">
+  <summary id="mapSummary">已填写的对照表</summary>
+  <div style="display:flex;gap:8px;margin:6px 0;flex-wrap:wrap;align-items:center">
+    <input type="text" id="mapFilter" placeholder="搜对照表：名字或网址，快速定位要改的条目" oninput="filterMap()" style="flex:1 1 200px;margin:0">
+    <button class="small ghost" id="onlyBadBtn" onclick="toggleOnlyBad()">只看失败</button>
+  </div>
+<table id="mapTable">
+  <thead><tr>
+    <th style="width:36%">Emby 里的名字</th>
+    <th>babepedia 名字 / 网址</th>
+    <th style="width:86px">校验</th>
+    <th style="width:96px"></th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+
+<details id="filledBox">
+  <summary id="filledSummary">已填网址 · 点开展开</summary>
+  <table id="mapFilledTable">
+    <thead><tr>
+      <th style="width:36%">Emby 里的名字</th>
+      <th>babepedia 名字 / 网址</th>
+      <th style="width:86px">校验</th>
+      <th style="width:96px"></th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+</details>
+<p class="hint" style="margin:8px 0 10px">
+  删了影片后演员条目可能还留在库里（界面看不到），对应的映射会一直留着，需要时在搜索框里找出来手动删。
+</p>
+</details>
+
+<h2>库内同名演员 <span class="cnt" id="dupeCount"></span></h2>
+<p class="hint">按 <b>babepedia 资料页</b>判断，而不是按名字：条目指向同一个网页时才会归到一组（页面取自插件记录、你填的网址，或按名字推出的页面）。页面不同的同名演员不会被合并。这里只做检测，<b>不会自动合并</b>——你点「合并」并确认后，才会把影片并到片最多的那条、删掉其余条目。</p>
+<div id="dupeList"></div>
+
+<h2>还没补到资料的演员 <span class="cnt" id="missCount"></span></h2>
+<p class="hint">找到对应的人以后，把资料页网址粘到那一行（或点「填」把它加到上面的对照表）。</p>
+<input type="text" id="filter" placeholder="按名字筛选…" oninput="renderMissing()">
+<div style="display:flex;gap:8px;margin:8px 0">
+  <input type="text" id="refetchName" placeholder="按名字重新抓取（如 Liz Ocean）" style="flex:1">
+  <button class="small ghost" onclick="refetch()">重新抓取</button>
+</div>
+<table id="missTable">
+  <thead><tr>
+    <th>演员</th><th style="width:46px">影片</th><th style="width:86px">缺什么</th><th style="width:92px"></th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+
+<details id="ignoredBox" style="margin-top:20px">
+  <summary style="cursor:pointer;color:#8b8d92;font-size:13px">已忽略 <span class="cnt" id="ignoredCount"></span></summary>
+  <div id="ignoredList" style="margin-top:6px"></div>
+</details>
+
+<details id="avaBox" style="margin-top:20px">
+  <summary style="cursor:pointer;color:#8b8d92;font-size:13px">演员头像预览 <span class="cnt" id="avaCount"></span></summary>
+  <p class="hint" style="margin:8px 0 6px">一行一个：只列对照表里已填网址的演员（只有他们参与补图和裁剪）。左边名字，右边当前头像（按 babepedia 原图裁好，320px）。点头像会在 babepedia 的 4 张照片之间依次切换，切到哪张就自动重新裁剪并写回 Emby。</p>
+  <div style="display:flex;gap:8px;margin:6px 0;flex-wrap:wrap">
+    <button class="small ghost" onclick="loadActors()">重新读取</button>
+    <span class="hint" style="margin:0" id="avaTip">展开即可，第一次会自动读取一次</span>
+  </div>
+  <div id="avaRows"></div>
+</details>
+
+
+<details id="noPageBox" style="margin-top:20px">
+  <summary style="cursor:pointer;color:#8b8d92;font-size:13px">还没有 babepedia 页面的演员 <span class="cnt" id="noPageCount"></span></summary>
+  <p class="hint" style="margin:8px 0 6px">这些演员在这个媒体库里出现过，但插件还没采到他们的 babepedia 资料页，对照表里也没指定网址，所以暂时补不了资料和头像。点下面的按钮读取名单。<br>在对照表里删掉某个演员的条目 = 确认 babepedia 上没有这个人，TA 就不会再出现在这份名单里，也不会被「一键补全网址」编出一个错网址。</p>
+  <p class="hint" id="noPageDismissed" hidden style="margin:0 0 8px"></p>
+  <div style="display:flex;gap:8px;margin:6px 0;flex-wrap:wrap">
+    <button class="small ghost" onclick="loadNoPage()">读取名单</button>
+    <button class="small" onclick="autoFillNoPage()">一键补全网址</button>
+    <button class="small ghost" onclick="copyNoPage()">复制名单</button>
+    <span class="hint" style="margin:0">「一键补全网址」按名字生成 <code>/babe/名字_下划线</code> 填进上面的对照表，然后自动逐条核对页面（结果在「校验」栏，失败的标红），你处理完红色行再点「保存并立即应用」</span>
+  </div>
+  <div id="noPageRows"></div>
+</details>
+
+<div class="bottombar">
+  <button onclick="save(true)">保存并立即应用</button>
+  <button class="ghost" onclick="save(false)">只保存</button>
+</div>
+
+<div class="foot">
+  数据来源：<code>/var/lib/emby/plugins/configurations/babepedia-overrides.json</code><br>
+  保存后不用重启 Emby；新片入库、手动刮削、后台巡检都会按这张表自动改名。
+</div>
+
+<script>
+const T = new URLSearchParams(location.search).get('t') || '';
+let state = { mappings: [], missing: [], missingReady: false, ignored: [], dupes: [] };
+let savedKeys = new Set();
+
+function tip(msg, bad) {
+  const el = document.getElementById('tip');
+  el.textContent = msg || '';
+  el.className = 'tip' + (bad ? ' bad' : '');
+  if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 6000);
+}
+
+async function api(path, opts) {
+  const url = path + (path.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(T);
+  let r;
+  try {
+    r = await fetch(url, opts || {});
+  } catch (e) {
+    throw new Error('连不上（' + (e.message || '网络错误') + '）');
+  }
+
+  // 先拿纯文本：不管是反代报错页还是被截断的 JSON，都把前 160 字带出来，方便定位
+  let text;
+  try {
+    text = await r.text();
+  } catch (e) {
+    throw new Error('读响应失败（' + (e.message || '') + '）');
+  }
+
+  if (!r.ok) {
+    throw new Error('HTTP ' + r.status + '：' + String(text).slice(0, 160));
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error('返回的不是合法 JSON（' + String(text).length + ' 字节）：' + String(text).slice(0, 160));
+  }
+}
+
+function cellInput(cls, value, placeholder) {
+  const i = document.createElement('input');
+  i.type = 'text';
+  i.className = cls;
+  i.value = value || '';
+  i.placeholder = placeholder || '';
+  return i;
+}
+
+function addRow(name, target, info, tbody, scroll) {
+  const tb = tbody || document.querySelector('#mapTable tbody');
+  const tr = document.createElement('tr');
+
+  // 已经保存过的行默认锁住（防误删误剪），点「修改」才能编辑
+  const saved = !!info;
+
+  const td1 = document.createElement('td');
+  const k = cellInput('k', name, 'Emby 里的名字');
+  td1.appendChild(k);
+
+  const td2 = document.createElement('td');
+  const v = cellInput('v', target, 'babepedia 名字或网址');
+  td2.appendChild(v);
+
+  const td3 = document.createElement('td');
+  const st = document.createElement('span');
+  st.className = 'st';
+  td3.appendChild(st);
+
+  const td4 = document.createElement('td');
+  td4.className = 'ops';
+
+  const edit = document.createElement('button');
+  edit.className = 'small ghost';
+  const setLocked = (locked) => {
+    k.readOnly = locked;
+    v.readOnly = locked;
+    tr.classList.toggle('locked', locked);
+    edit.textContent = locked ? '修改' : '完成';
+  };
+  edit.onclick = () => {
+    const willLock = !k.readOnly;
+    setLocked(willLock);
+    if (!willLock) { v.focus(); }
+  };
+
+  const del = document.createElement('button');
+  del.className = 'small ghost';
+  del.textContent = '删';
+  del.onclick = () => dropRow(tr);
+  td4.appendChild(edit);
+  td4.appendChild(del);
+
+
+  if (saved) {
+    setLocked(true);
+  } else {
+    // 还没保存的行本来就是可编辑的，不用「修改」按钮
+    edit.style.display = 'none';
+  }
+
+  // 已保存的条目里把网址清空 = 这个人不要这个页面了，直接整条移出对照表
+  v.addEventListener('change', () => {
+    if (!saved) return;
+    if (v.value.trim().length > 0) return;
+    dropRow(tr, true);
+  });
+
+  tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+  tb.appendChild(tr);
+
+  const box = document.getElementById('mapBox');
+  if (box && !box.open) box.open = true;
+  if (scroll && name) tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  let timer = null;
+  v.addEventListener('blur', () => {
+    const t = v.value.trim();
+    if (!t) return;
+    st.className = 'st';
+    st.textContent = '校验中…';
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const r = await api('/api/verify?target=' + encodeURIComponent(t));
+        if (r.ok && !/^Results for/i.test(r.official || '')) {
+          st.textContent = '官网名：' + r.official; st.className = 'st';
+          var row = st.closest('tr'); if (row) row.classList.remove('badrow');
+          rememberVerify(name_of(tr), t, r.official, '');
+          filterMap();
+        } else {
+          const err = r.ok ? '页面是搜索结果，不是本人' : (r.error || '打不开');
+          st.textContent = err;
+          st.className = 'st bad';
+          var row2 = st.closest('tr'); if (row2) row2.classList.add('badrow');
+          rememberVerify(name_of(tr), t, '', err);
+          filterMap();
+        }
+      } catch (e) { st.textContent = '校验失败'; st.className = 'st bad'; }
+    }, 300);
+  });
+
+  k.addEventListener('input', syncMapBox);
+  v.addEventListener('input', syncMapBox);
+
+  if (!name) k.focus();
+  return tr;
+}
+
+function setSavedKeys(items) {
+  savedKeys = new Set(Object.keys(items).map(k => k.trim().toLowerCase()));
+}
+
+let noPageNames = [];
+let noPageLoaded = false;
+let noPageTotal = 0;
+let noPageDismissedCount = 0;
+let pendingNames = new Set();   // 添加到对照表但还没保存的名字，重绘时别丢掉
+
+function mapRowKeys() {
+  const keys = new Set();
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const k = tr.querySelector('.k');
+    if (k && k.value.trim()) keys.add(k.value.trim().toLowerCase());
+  });
+  return keys;
+}
+
+function loadNoPage() {
+  const box = document.getElementById('noPageRows');
+  box.innerHTML = '<div class="hint">读取中…（要统计这个库的演员，约一两秒）</div>';
+  fetch('/api/nopage?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { box.innerHTML = '<div class="hint">读取失败：' + (j.error || '') + '</div>'; return; }
+      noPageTotal = j.total || 0;
+      noPageDismissedCount = j.dismissed || 0;
+      noPageNames = j.names;
+      noPageLoaded = true;
+      updateNoPageCount();
+      renderNoPageDismissed();
+      renderNoPage();
+    })
+    .catch(() => { box.innerHTML = '<div class="hint">请求失败</div>'; });
+}
+
+function updateNoPageCount() {
+  const el = document.getElementById('noPageCount');
+  if (el && noPageLoaded) el.textContent = '（' + noPageNames.length + ' 位 / 本库演员 ' + noPageTotal + ' 位）';
+}
+
+// 「已确认没有页面」的演员：删过对照表条目的那些人，不再进这份名单
+function renderNoPageDismissed() {
+  const el = document.getElementById('noPageDismissed');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!noPageDismissedCount) { el.hidden = true; return; }
+  el.hidden = false;
+  const sp = document.createElement('span');
+  sp.textContent = '已排除 ' + noPageDismissedCount + ' 位：你删过对照表条目的演员（等于确认他们没有 babepedia 页面），不会被补全网址填错。';
+  const b = document.createElement('button');
+  b.className = 'small ghost';
+  b.textContent = '放回名单';
+  b.style.marginLeft = '8px';
+  b.onclick = restoreNoPage;
+  el.appendChild(sp);
+  el.appendChild(b);
+}
+
+function restoreNoPage() {
+  if (!confirm('把已排除的演员全部放回「还没有 babepedia 页面的演员」名单？\n\n只有在你知道是删错了的时候才用——放回后「一键补全网址」会重新给他们按名字生成网址。')) return;
+  fetch('/api/nopage-restore?t=' + encodeURIComponent(T), { method: 'POST', body: '{}' })
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { tip('放回失败：' + (j.error || ''), true); return; }
+      tip('已放回 ' + (j.restored || 0) + ' 位');
+      loadNoPage();
+    })
+    .catch(() => tip('请求失败', true));
+}
+
+function renderNoPage() {
+  const box = document.getElementById('noPageRows');
+  box.innerHTML = '';
+  if (!noPageNames.length) { box.innerHTML = '<div class="hint">都采到了，没有缺页面的演员</div>'; return; }
+  const have = mapRowKeys();
+  noPageNames.forEach(n => {
+    const row = document.createElement('div');
+    row.className = 'np-row';
+    const sp = document.createElement('span');
+    sp.className = 'np-name';
+    sp.textContent = n;
+    const btn = document.createElement('button');
+    btn.className = 'small ghost';
+    const known = have.has(n.trim().toLowerCase());
+    btn.textContent = known ? '已在表里' : '添加';
+    btn.disabled = known;
+    btn.onclick = () => addNoPage(n, btn);
+
+    // 名单里直接排除：确认 babepedia 上没有这个人
+    const nb = document.createElement('button');
+    nb.className = 'small ghost';
+    nb.textContent = '无此页';
+    nb.style.marginLeft = '6px';
+    nb.onclick = () => dismissNoPage(n, row);
+
+    row.appendChild(sp); row.appendChild(btn); row.appendChild(nb);
+    box.appendChild(row);
+  });
+}
+
+function addNoPage(name, btn) {
+  const key = name.trim().toLowerCase();
+  if (mapRowKeys().has(key)) {
+    if (btn) { btn.textContent = '已在表里'; btn.disabled = true; }
+    tip(name + ' 已经在对照表里了');
+    return;
+  }
+  pendingNames.add(name.trim());
+  const tb = document.querySelector('#mapTable tbody');
+  const tr = addRow(name, babepediaUrl(name), null, tb, false);
+  if (tr) tr.classList.add('autofill');
+  if (btn) { btn.textContent = '已添加'; btn.disabled = true; }
+  syncMapBox();
+  saveAutofillCache();
+  tip('已加到对照表（网址按名字生成，可改），核对后点「只保存」或「保存并立即应用」');
+  if (tr) {
+    const v = tr.querySelector('.v');
+    tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (v) v.focus();
+  }
+}
+
+// 自动填入的行先存在浏览器里：几百条校验要好几分钟，中途刷新/关页面不能丢
+function saveAutofillCache() {
+  const list = [];
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    if (!tr.classList.contains('autofill')) return;
+    const k = tr.querySelector('.k'), v = tr.querySelector('.v');
+    if (k && v && k.value.trim()) list.push({ name: k.value.trim(), target: v.value.trim() });
+  });
+  try { localStorage.setItem('bpAutofill', JSON.stringify(list)); } catch (e) {}
+}
+
+function loadAutofillCache() {
+  try { return JSON.parse(localStorage.getItem('bpAutofill') || '[]'); } catch (e) { return []; }
+}
+
+function clearAutofillCache() {
+  try { localStorage.removeItem('bpAutofill'); } catch (e) {}
+}
+
+// ---- 演员头像预览：一行一个，点头像在 4 张里切换并写回 Emby ----
+let actors = [];
+let actorsLoaded = false;
+let actorsLoading = false;
+
+function loadActors(force) {
+  if (actorsLoading) return;
+  if (actorsLoaded && !force) return;
+  actorsLoading = true;
+  const box = document.getElementById('avaRows');
+  const tipEl = document.getElementById('avaTip');
+  box.innerHTML = '<div class="hint">读取中…（统计这个库的演员，约一两秒）</div>';
+  fetch('/api/actors?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { box.innerHTML = '<div class="hint">读取失败：' + (j.error || '') + '</div>'; return; }
+      actors = j.actors || [];
+      actorsLoaded = true;
+      document.getElementById('avaCount').textContent = '（' + actors.length + ' 位）';
+      if (tipEl) tipEl.textContent = '点头像可在 4 张里切换；没出来的图在后台排队抓，稍等会补上';
+      renderActors();
+    })
+    .catch(() => { box.innerHTML = '<div class="hint">请求失败</div>'; })
+    .then(() => { actorsLoading = false; });
+}
+
+function avaThumbUrl(a, i) {
+  return '/api/thumb?t=' + encodeURIComponent(T)
+    + '&name=' + encodeURIComponent(a.name)
+    + '&u=' + encodeURIComponent(a.target || '')
+    + '&i=' + i + '&s=320&src=bb';
+}
+
+function renderActors() {
+  const box = document.getElementById('avaRows');
+  box.innerHTML = '';
+  if (!actors.length) { box.innerHTML = '<div class="hint">这个库里还没有带 babepedia 页面的演员</div>'; return; }
+
+  actors.forEach(a => {
+    const row = document.createElement('div');
+    row.className = 'av-row';
+
+    const nm = document.createElement('span');
+    nm.className = 'av-name';
+    nm.textContent = a.name;
+
+    const st = document.createElement('span');
+    st.className = 'av-st';
+
+    const img = document.createElement('img');
+    img.className = 'av-img';
+    img.loading = 'lazy';
+    img.alt = a.name;
+    img.title = a.name;
+    img.dataset.i = String(a.index || 1);
+    img.src = avaThumbUrl(a, a.index || 1);
+
+    img.onerror = () => {
+      img.style.opacity = '.25';
+      const tries = parseInt(img.dataset.tries || '0', 10);
+      if (tries >= 4) return;
+      img.dataset.tries = String(tries + 1);
+      setTimeout(() => {
+        img.style.opacity = '';
+        img.src = avaThumbUrl(a, parseInt(img.dataset.i, 10)) + '&r=' + Date.now();
+      }, 20000 * (tries + 1));
+    };
+    img.onload = () => { img.style.opacity = ''; };
+    img.onclick = () => switchPhoto(a, img, st);
+
+    row.appendChild(nm);
+    row.appendChild(img);
+    row.appendChild(st);
+    box.appendChild(row);
+  });
+}
+
+async function switchPhoto(a, img, st) {
+  const cur = parseInt(img.dataset.i || '1', 10) || 1;
+  const next = (cur % 4) + 1;
+  img.dataset.i = String(next);
+  img.src = avaThumbUrl(a, next) + '&r=' + Date.now();
+  st.textContent = '切换到第 ' + next + ' 张…';
+
+  try {
+    const r = await api('/api/photo?name=' + encodeURIComponent(a.name) + '&i=' + next);
+    if (r.ok) {
+      st.textContent = '已用第 ' + next + ' 张';
+      a.index = next;
+      img.src = avaThumbUrl(a, next) + '&r=' + Date.now();
+    } else {
+      st.textContent = r.error || '失败';
+    }
+  } catch (e) {
+    st.textContent = '请求失败';
+  }
+}
+
+function babepediaUrl(name) {
+  // babepedia 的规则：/babe/ 后面就是名字，空格换成下划线
+  const n = (name || '').trim().replace(/\s+/g, '_');
+  return n ? ('https://www.babepedia.com/babe/' + n) : '';
+}
+
+function autoFillNoPage() {
+  if (!noPageLoaded) { loadNoPage(); return; }
+  const tb = document.querySelector('#mapTable tbody');
+  const have = mapRowKeys();
+  let added = 0;
+  const newRows = [];
+  noPageNames.forEach(n => {
+    const key = (n || '').trim();
+    if (!key) return;
+    if (have.has(key.toLowerCase())) return;
+    const tr = addRow(key, babepediaUrl(key), null, tb, false);
+    if (tr) {
+      tr.classList.add('autofill');
+      have.add(key.toLowerCase());
+      added++;
+      newRows.push(tr);
+    }
+  });
+  saveAutofillCache();
+  renderNoPage();
+  syncMapBox();
+  if (added > 0) {
+    tip('已生成 ' + added + ' 条网址，开始逐条核对页面…');
+    startVerify(newRows);
+  } else {
+    tip('没有需要补的了，名单里的都已经在对照表里');
+  }
+}
+
+// ---- 逐条校验：走插件的 /api/verify（插件侧带反代，能打开 babepedia）----
+let verifyQueue = [];
+let verifying = false;
+
+function startVerify(rows) {
+  (rows || []).forEach(tr => { if (tr && tr.isConnected) verifyQueue.push(tr); });
+  if (!verifying) runVerify();
+}
+
+async function runVerify() {
+  verifying = true;
+  let done = 0, bad = 0;
+  while (verifyQueue.length) {
+    const tr = verifyQueue.shift();
+    if (!tr || !tr.isConnected) continue;
+    const v = tr.querySelector('.v');
+    const st = tr.querySelector('.st');
+    if (!v || !st || !v.value.trim()) continue;
+
+    st.className = 'st';
+    st.textContent = '校验中…';
+    try {
+      const r = await api('/api/verify?target=' + encodeURIComponent(v.value.trim()) + (verifyForce ? '&force=1' : ''));
+      if (r.ok && !/^Results for/i.test(r.official || '')) {
+        st.className = 'st';
+        st.textContent = '官网名：' + r.official + (r.cached ? '（缓存）' : '');
+        tr.classList.remove('badrow');
+      } else {
+        st.className = 'st bad';
+        st.textContent = r.error || '打不开';
+        tr.classList.add('badrow');
+        bad++;
+      }
+    } catch (e) {
+      st.className = 'st bad';
+      st.textContent = '校验失败';
+      tr.classList.add('badrow');
+      bad++;
+    }
+
+    done++;
+    if (done % 5 === 0 || !verifyQueue.length) {
+      tip('校验中 ' + done + ' 条：失败 ' + bad + ' 条');
+    }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  verifying = false;
+  tip('校验完成：' + done + ' 条，失败 ' + bad + ' 条（红色行需要手动改）', bad > 0);
+}
+
+// 名单里直接标「babepedia 上没有这个人」：以后读取名单不再出现，一键补全也不会填
+function dismissNoPage(name, row) {
+  if (!confirm('把「' + name + '」标成 babepedia 上没有页面？\n\n以后读取名单不会再出现，一键补全也不会给他生成网址。点错了可以在「已排除」那里点「放回名单」。')) return;
+  fetch('/api/nopage-dismiss?name=' + encodeURIComponent(name) + '&t=' + encodeURIComponent(T), { method: 'POST', body: '{}' })
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { tip('标记失败：' + (j.error || ''), true); return; }
+      noPageNames = noPageNames.filter(n => (n || '').trim() !== (name || '').trim());
+      noPageDismissedCount++;
+      updateNoPageCount();
+      renderNoPageDismissed();
+      renderNoPage();
+      tip('已排除「' + name + '」');
+    })
+    .catch(() => tip('请求失败', true));
+}
+
+// 删掉对照表条目后，这个演员从「还没有 babepedia 页面」名单里消失（服务端也记成没有页面了）
+function removeFromNoPage(name) {
+  if (!noPageLoaded) return;
+  const key = (name || '').trim().toLowerCase();
+  const before = noPageNames.length;
+  noPageNames = noPageNames.filter(n => (n || '').trim().toLowerCase() !== key);
+  if (noPageNames.length === before) return;
+  noPageDismissedCount++;
+  updateNoPageCount();
+  renderNoPageDismissed();
+  renderNoPage();
+}
+
+function copyNoPage() {
+  if (!noPageLoaded) { loadNoPage(); return; }
+  const ta = document.createElement('textarea');
+  ta.value = noPageNames.join('\n');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); tip('名单已复制（' + noPageNames.length + ' 位）'); }
+  catch (e) { tip('复制失败，手动长按选择', true); }
+  document.body.removeChild(ta);
+}
+
+function recropAll() {
+  if (!confirm('会按当前裁剪设置重新处理对照表里已填网址的演员头像（先查本地缓存，没有才去 babepedia）。任务在服务端跑，手机可以锁屏。确定开始？')) return;
+  fetch('/api/recrop?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { tip('启动失败：' + (j.error || ''), true); return; }
+      tip('已开始重裁…');
+      pollRecrop();
+    })
+    .catch(() => tip('请求失败', true));
+}
+
+function pollRecrop() {
+  fetch('/api/recropstatus?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(j => {
+      if (j.running) {
+        tip('重裁中 ' + j.done + '/' + j.total + '：成功 ' + j.okCount
+            + '（人脸 ' + j.face + ' / 规则 ' + j.rule + '，缓存 ' + j.cache + ' / 下载 ' + j.net + '）'
+            + '，无图 ' + j.noImage + '，失败 ' + j.failed + '（手机可以随便用）');
+        setTimeout(pollRecrop, 4000);
+        return;
+      }
+      tip('重裁完成：共 ' + j.total + ' 位，成功 ' + j.okCount + '（人脸 ' + j.face + ' / 规则 ' + j.rule
+          + '，缓存 ' + j.cache + ' / 下载 ' + j.net + '），无图 ' + j.noImage + '，失败 ' + j.failed,
+          j.failed > 0);
+    })
+    .catch(() => setTimeout(pollRecrop, 6000));
+}
+
+function renderMap() {
+  const tb = document.querySelector('#mapTable tbody');
+  const fb = document.querySelector('#mapFilledTable tbody');
+  tb.innerHTML = '';
+  if (fb) fb.innerHTML = '';
+  let todo = 0;
+  state.mappings.forEach(m => {
+    const filled = (m.target || '').trim().length > 0;
+    if (filled && fb) {
+      addRow(m.name, m.target, m, fb);
+    } else {
+      addRow(m.name, m.target, m, tb);
+      if (!filled) todo++;
+    }
+  });
+  // 刚「添加」进对照表、还没保存的名字，重绘时补回来，别让它们消失
+  const have = new Set(state.mappings.map(m => (m.name || '').trim().toLowerCase()));
+  Array.from(pendingNames).forEach(n => {
+    if (have.has(n.toLowerCase())) { pendingNames.delete(n); return; }
+    addRow(n, '', null, tb);
+    todo++;
+  });
+  // 浏览器里存的「自动填入、还没保存」的行，重绘时恢复回来
+  loadAutofillCache().forEach(item => {
+    if (!item || !item.name) return;
+    if (have.has(item.name.toLowerCase())) return;
+    const tr = addRow(item.name, item.target || '', null, tb);
+    if (tr) tr.classList.add('autofill');
+  });
+  // 不再自动塞一个空行：手机上那个空行的输入框会把布局撑破，需要加就用「＋ 添加一行」
+  syncMapBox();
+  applyStoredVerify();
+  if (document.getElementById('mapFilter')) filterMap();
+}
+
+function mapRowStats() {
+  const rows = [...document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr')];
+  let todo = 0, filled = 0;
+  rows.forEach(r => {
+    const k = r.querySelector('.k');
+    const v = r.querySelector('.v');
+    const hasK = k && k.value.trim();
+    const hasV = v && v.value.trim();
+    if (hasV) filled++;
+    else if (hasK) todo++;
+  });
+  return { todo: todo, filled: filled };
+}
+
+function updateMapSummary() {
+  const box = document.getElementById('mapBox');
+  const summary = document.getElementById('mapSummary');
+  const fbox = document.getElementById('filledBox');
+  const fsummary = document.getElementById('filledSummary');
+  const s = mapRowStats();
+
+  if (summary) {
+    const bad = badRows().length;
+    summary.textContent = '对照表：待填 ' + s.todo + ' 条 · 已填 ' + s.filled + ' 条'
+      + (bad ? ' · 失败 ' + bad + ' 条' : '') + (box && !box.open ? ' · 点开展开' : '');
+  }
+  if (fsummary) {
+    fsummary.textContent = '已填网址（' + s.filled + ' 条）' + (fbox && !fbox.open ? ' · 点开展开' : '');
+  }
+}
+
+function syncMapBox() {
+  const box = document.getElementById('mapBox');
+  if (!box) return;
+
+  if (!window.__mapInit) {
+    window.__mapInit = true;
+
+    let saved = null;
+    try { saved = localStorage.getItem('bpMapOpen'); } catch (e) {}
+    box.open = saved === null ? true : saved === '1';
+    box.addEventListener('toggle', () => {
+      try { localStorage.setItem('bpMapOpen', box.open ? '1' : '0'); } catch (e) {}
+      updateMapSummary();
+    });
+
+    const fbox = document.getElementById('filledBox');
+    if (fbox) {
+      let fsaved = null;
+      try { fsaved = localStorage.getItem('bpFilledOpen'); } catch (e) {}
+      fbox.open = fsaved === '1';
+      fbox.addEventListener('toggle', () => {
+        try { localStorage.setItem('bpFilledOpen', fbox.open ? '1' : '0'); } catch (e) {}
+        updateMapSummary();
+      });
+    }
+  }
+
+  updateMapSummary();
+}
+
+function renderMissing() {
+  const q = (document.getElementById('filter').value || '').trim().toLowerCase();
+  const tb = document.querySelector('#missTable tbody');
+  tb.innerHTML = '';
+  const mc = document.getElementById('missCount');
+  if (state.missingReady === false) {
+    mc.textContent = '（重新统计中…）';
+    return;
+  }
+  const list = state.missing.filter(x =>
+    !savedKeys.has(x.name.trim().toLowerCase()) &&
+    (!q || x.name.toLowerCase().indexOf(q) >= 0));
+  mc.textContent = '（' + list.length + ' 位）';
+  list.forEach(x => {
+    const tr = document.createElement('tr');
+    tr.className = 'missing';
+
+    const td1 = document.createElement('td');
+    td1.className = 'name';
+    td1.textContent = x.name;
+
+    const td2 = document.createElement('td');
+    td2.textContent = x.links;
+
+    const td3 = document.createElement('td');
+    td3.textContent = x.miss;
+
+    const td4 = document.createElement('td');
+    td4.style.whiteSpace = 'nowrap';
+    const b = document.createElement('button');
+    b.className = 'small';
+    b.textContent = '填';
+    b.style.marginRight = '4px';
+    b.onclick = () => {
+      const row = addRow(x.name, '', null, null, true);
+      const input = row.querySelector('.v');
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      input.focus();
+    };
+    const ig = document.createElement('button');
+    ig.className = 'small ghost';
+    ig.textContent = '忽略';
+    ig.onclick = () => ignoreName(x.name);
+    td4.appendChild(b);
+    td4.appendChild(ig);
+
+    tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+    tb.appendChild(tr);
+  });
+}
+
+async function loadDupes() {
+  try {
+    const d = await api('/api/dupes');
+    state.dupes = d.groups || [];
+    renderDupes();
+  } catch (e) {
+  }
+}
+
+function renderDupes() {
+  const box = document.getElementById('dupeList');
+  if (!box) return;
+  box.innerHTML = '';
+  const groups = state.dupes || [];
+  document.getElementById('dupeCount').textContent = '（' + groups.length + ' 组）';
+
+  groups.forEach(g => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #1c1d20';
+
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0';
+
+    const nm = document.createElement('div');
+    nm.textContent = [...new Set(g.entries.map(e => e.name))].join(' / ');
+    nm.style.wordBreak = 'break-all';
+
+    const sub = document.createElement('div');
+    sub.className = 'cnt';
+    sub.textContent = g.entries.length + ' 条 · ' + g.entries.map(e => e.links).join(' / ') + ' 部';
+
+    const pg = document.createElement('div');
+    pg.className = 'cnt';
+    pg.style.wordBreak = 'break-all';
+    pg.textContent = '页面：' + g.slug.replace(/_/g, ' ') + '（' + [...new Set(g.entries.map(e => e.source))].join('、') + '）';
+
+    info.appendChild(nm);
+    info.appendChild(sub);
+    info.appendChild(pg);
+
+    if (!g.confirmed) {
+      const hint = document.createElement('div');
+      hint.className = 'cnt';
+      hint.style.maxWidth = '96px';
+      hint.style.textAlign = 'right';
+      hint.textContent = '未确认页面，先填网址';
+      row.appendChild(info);
+      row.appendChild(hint);
+      box.appendChild(row);
+      return;
+    }
+
+    const b = document.createElement('button');
+    b.className = 'small';
+    b.textContent = '合并';
+    b.onclick = async () => {
+      if (!confirm('把「' + [...new Set(g.entries.map(e => e.name))].join(' / ') + '」合并成一条？\n\n资料页：' + g.page + '\n影片会并到片最多的那条（' + g.entries[0].links + ' 部），其余条目删除。')) return;
+      try {
+        const r = await api('/api/merge-dupes?slug=' + encodeURIComponent(g.slug), { method: 'POST', body: '{}' });
+        tip('已合并：迁移 ' + (r.movies || 0) + ' 部影片，删除 ' + (r.deleted || 0) + ' 条');
+        await loadDupes();
+        await load();
+      } catch (e) {
+        tip('合并失败：' + e.message, true);
+      }
+    };
+
+    row.appendChild(info);
+    row.appendChild(b);
+    box.appendChild(row);
+  });
+
+  if (groups.length === 0) {
+    const p = document.createElement('div');
+    p.className = 'hint';
+    p.textContent = '没有指向同一资料页的重复条目。';
+    box.appendChild(p);
+  }
+}
+
+async function cleanupZero() {
+  const rows = [...document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr')];
+  const targets = rows.filter(tr => tr.dataset.found === 'true' && tr.dataset.links === '0' && tr.dataset.applied !== 'true');
+  if (targets.length === 0) { tip('没有需要清理的映射'); return; }
+
+  const names = targets.map(tr => tr.querySelector('.k').value.trim()).filter(Boolean);
+  if (!confirm('要删掉这 ' + names.length + ' 条映射吗？\n\n' + names.join('\n') + '\n\n只删对照表里的这一行，库里那个空演员条目不会动。')) return;
+
+  targets.forEach(tr => tr.remove());
+  syncMapBox();
+  await save(false);
+  tip('已删除 ' + names.length + ' 条空映射');
+}
+
+async function refetch() {
+  const el = document.getElementById('refetchName');
+  const name = (el.value || '').trim();
+  if (!name) { tip('先填演员名字'); return; }
+  try {
+    await api('/api/refetch?name=' + encodeURIComponent(name), { method: 'POST', body: '{}' });
+    tip('已开始重新抓取 ' + name + '，约半分钟后来看效果');
+  } catch (e) {
+    tip('抓取失败：' + e.message, true);
+  }
+}
+
+async function ignoreName(name) {
+  if (!confirm('确定忽略「' + name + '」？\n\n会从欧美库所有影片的演员里删掉 TA，并从待补列表永久隐藏。')) return;
+  try {
+    const r = await api('/api/ignore?name=' + encodeURIComponent(name), { method: 'POST', body: '{}' });
+    state.missing = state.missing.filter(x => x.name.trim().toLowerCase() !== name.trim().toLowerCase());
+    state.ignored = (state.ignored || []).concat([name]);
+    renderMissing();
+    renderIgnored();
+    tip('已忽略 ' + name + '，从 ' + (r.movies || 0) + ' 部影片摘除');
+  } catch (e) {
+    tip('忽略失败：' + e.message, true);
+  }
+}
+
+function renderIgnored() {
+  const box = document.getElementById('ignoredList');
+  if (!box) return;
+  box.innerHTML = '';
+  const names = state.ignored || [];
+  document.getElementById('ignoredCount').textContent = '（' + names.length + ' 位）';
+  names.forEach(n => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #1c1d20';
+    const sp = document.createElement('span');
+    sp.textContent = n;
+    sp.style.wordBreak = 'break-all';
+    const b = document.createElement('button');
+    b.className = 'small ghost';
+    b.textContent = '取消忽略';
+    b.onclick = async () => {
+      try {
+        await api('/api/unignore?name=' + encodeURIComponent(n), { method: 'POST', body: '{}' });
+        state.ignored = (state.ignored || []).filter(x => x.toLowerCase() !== n.toLowerCase());
+        renderIgnored();
+        tip('已取消忽略 ' + n);
+        setTimeout(loadMissingOnce, 1500);
+      } catch (e) {
+        tip('取消失败：' + e.message, true);
+      }
+    };
+    row.appendChild(sp);
+    row.appendChild(b);
+    box.appendChild(row);
+  });
+}
+
+async function dropRow(tr, silent) {
+  const k = tr.querySelector('.k');
+  const v = tr.querySelector('.v');
+  const name = k ? k.value.trim() : '';
+  const target = v ? v.value.trim() : '';
+  if (!name) { tr.remove(); syncMapBox(); saveAutofillCache(); return; }
+
+  if (!silent && !confirm('从对照表删除「' + name + '」？\n同时会清掉这个演员记录里的 babepedia 页面网址，之后他不会再顶着这一页出现在头像预览里。')) return;
+
+  try {
+    const r = await api('/api/drop?name=' + encodeURIComponent(name));
+    if (!r.ok) { tip('删除失败：' + (r.error || ''), true); return; }
+    tr.remove();
+    syncMapBox();
+    saveAutofillCache();
+    removeFromNoPage(name);
+    tip(silent ? ('「' + name + '」的网址清空了，已移出对照表') : ('已删除「' + name + '」' + (r.cleared ? '，并清掉了 babepedia 页面网址' : '')));
+    setTimeout(load, 800);
+  } catch (e) {
+    tip('删除失败：' + e.message, true);
+  }
+}
+
+// 校验结果按「演员名」存在内存里：删行/重绘不会丢，直到点保存才清空
+let verifyResults = new Map();   // name(lower) -> {url, official, error}
+
+function name_of(tr) {
+  const k = tr && tr.querySelector('.k');
+  return k ? k.value.trim() : '';
+}
+
+function rememberVerify(name, url, official, error) {
+  const key = (name || '').trim().toLowerCase();
+  if (!key) return;
+  verifyResults.set(key, { url: (url || '').trim(), official: official || '', error: error || '' });
+}
+
+function clearVerifyResults() {
+  verifyResults.clear();
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const st = tr.querySelector('.st');
+    if (st) { st.className = 'st'; st.textContent = ''; }
+    tr.classList.remove('badrow');
+  });
+  // 保存了这一轮校验结果就作废，「只看失败」也复位
+  onlyBad = false;
+  filterMap();
+}
+
+function applyStoredVerify() {
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const k = tr.querySelector('.k');
+    const v = tr.querySelector('.v');
+    const st = tr.querySelector('.st');
+    if (!k || !v || !st) return;
+
+    const key = k.value.trim().toLowerCase();
+    const url = v.value.trim();
+    if (!key || !url) return;
+
+    const rec = verifyResults.get(key);
+    if (!rec || rec.url !== url) return;   // 网址改过了，旧结果不作数
+
+    if (rec.error) {
+      tr.classList.add('badrow');
+      st.className = 'st bad';
+      st.textContent = rec.error;
+    } else {
+      tr.classList.remove('badrow');
+      st.className = 'st';
+      st.textContent = '官网名：' + rec.official;
+    }
+  });
+}
+
+function filterMap() {
+  const f = document.getElementById('mapFilter');
+  const q = (f ? f.value : '').trim().toLowerCase();
+  let bad = 0;
+  allMapRows().forEach(tr => {
+    const k = tr.querySelector('.k');
+    const v = tr.querySelector('.v');
+    const text = ((k ? k.value : '') + ' ' + (v ? v.value : '')).toLowerCase();
+    const hit = !q || text.indexOf(q) >= 0;
+    const isBad = tr.classList.contains('badrow');
+    if (isBad) bad++;
+    tr.style.display = (hit && (!onlyBad || isBad)) ? '' : 'none';
+  });
+  const btn = document.getElementById('onlyBadBtn');
+  if (btn) btn.textContent = '只看失败' + (bad > 0 ? '（' + bad + '）' : '');
+  if (q || onlyBad) {
+    const box = document.getElementById('mapBox');
+    if (box) box.open = true;
+  }
+  updateMapSummary();
+}
+
+// ---- 快速定位失败的条目：「只看失败」把表格暂时只留红色行 ----
+let onlyBad = false;
+
+function allMapRows() {
+  return Array.from(document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr'));
+}
+
+function badRows() {
+  return allMapRows().filter(tr => tr.classList.contains('badrow'));
+}
+
+function toggleOnlyBad(force) {
+  onlyBad = (typeof force === 'boolean') ? force : !onlyBad;
+  if (onlyBad) {
+    const box = document.getElementById('mapBox');
+    if (box) box.open = true;
+  }
+  filterMap();
+  if (onlyBad) {
+    const n = badRows().length;
+    tip(n ? ('只看校验失败的 ' + n + ' 条，改完再点一次按钮恢复') : '现在没有标红的行');
+  }
+}
+
+function verifyAllFilled(force) {
+  const warn = force
+    ? '会在服务端后台忽略缓存、重新打开全部网址校验，800 条大概半小时。这期间手机可以锁屏、换 App。继续吗？'
+    : '会在服务端后台核对全部网址，已校验过的用缓存（很快），只查新增和改过的。这期间手机可以锁屏、换 App。继续吗？';
+  if (!confirm(warn)) return;
+
+  fetch('/api/verifyall?t=' + encodeURIComponent(T) + (force ? '&force=1' : ''))
+    .then(r => r.json())
+    .then(j => {
+      if (!j.ok) { tip('启动失败：' + (j.error || ''), true); return; }
+      tip('已开始后台校验，可以锁屏…');
+      pollVerifyAll();
+    })
+    .catch(() => tip('请求失败', true));
+}
+
+function pollVerifyAll() {
+  fetch('/api/verifystatus?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(j => {
+      // 跑的过程中就把已经失败的行标出来，不用等全部结束
+      applyVerifyFails(j.failures || []);
+      // 每跑 20 条就把已出结果拉回来填上，不用等全部结束
+      if (j.done - verifyResultsDone >= 20 || (!j.running && j.done > verifyResultsDone)) {
+        verifyResultsDone = j.done;
+        refreshVerifyResults();
+      }
+      if (j.running) {
+        tip('后台校验中 ' + j.done + '/' + j.total + '：失败 ' + j.bad + '（手机可以随便用）');
+        setTimeout(pollVerifyAll, 4000);
+        return;
+      }
+      finishVerifyAll(j);
+    })
+    .catch(() => setTimeout(pollVerifyAll, 6000));
+}
+
+function applyVerifyFails(fails) {
+  const map = new Map();
+  fails.forEach(f => {
+    const n = String(f.name || '');
+    map.set(n.trim().toLowerCase(), f.error || '打不开');
+    rememberVerify(n, f.target || '', '', f.error || '打不开');
+  });
+
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const k = tr.querySelector('.k');
+    const st = tr.querySelector('.st');
+    if (!k || !st) return;
+    const err = map.get(k.value.trim().toLowerCase());
+    if (err) {
+      tr.classList.add('badrow');
+      st.className = 'st bad';
+      st.textContent = err;
+    } else if (tr.classList.contains('badrow')) {
+      tr.classList.remove('badrow');
+      st.className = 'st';
+      st.textContent = '';
+    }
+  });
+
+  filterMap();
+}
+
+let verifyResultsDone = 0;
+
+function refreshVerifyResults() {
+  fetch('/api/verifyresults?t=' + encodeURIComponent(T))
+    .then(r => r.json())
+    .then(res => {
+      const byName = new Map();
+      (res.results || []).forEach(x => byName.set(String(x.name || '').trim().toLowerCase(), x));
+
+      document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+        const k = tr.querySelector('.k');
+        const v = tr.querySelector('.v');
+        const st = tr.querySelector('.st');
+        if (!k || !st || !k.value.trim()) return;
+        const key = k.value.trim().toLowerCase();
+        const x = byName.get(key);
+        if (!x) return;
+
+        const curUrl = v ? v.value.trim() : '';
+        rememberVerify(k.value, curUrl, x.official, x.error);
+
+        if (x.error) {
+          tr.classList.add('badrow');
+          st.className = 'st bad';
+          st.textContent = x.error;
+        } else {
+          tr.classList.remove('badrow');
+          st.className = 'st';
+          st.textContent = '官网名：' + (x.official || '');
+        }
+      });
+      filterMap();
+    })
+    .catch(() => {});
+}
+
+function finishVerifyAll(j) {
+  applyVerifyFails(j.failures || []);
+  verifyResultsDone = j.done;
+  refreshVerifyResults();
+  if (j.bad > 0) {
+    // 失败的多是常态：跑完直接把表格切到「只看失败」，一个红行一个红行改
+    toggleOnlyBad(true);
+    tip('校验完成：共 ' + j.total + ' 条，失败 ' + j.bad + ' 条，已只显示失败的（改完点「只看失败」恢复全部）', true);
+    return;
+  }
+  tip('校验完成：共 ' + j.total + ' 条，失败 0 条');
+}
+
+// 保存前先记下原来的网址，保存后只校验改动过的那几条
+function snapshotMap() {
+  const m = new Map();
+  (state.mappings || []).forEach(x => m.set((x.name || '').trim().toLowerCase(), (x.target || '').trim()));
+  return m;
+}
+
+function collectChangedRows(before) {
+  const rows = [];
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const k = tr.querySelector('.k');
+    const v = tr.querySelector('.v');
+    if (!k || !v) return;
+    const name = k.value.trim();
+    const url = v.value.trim();
+    if (!name || !url) return;
+    const old = before.get(name.toLowerCase());
+    if (old === undefined || old !== url) rows.push(tr);
+  });
+  return rows;
+}
+
+async function verifyChangedRows(rows) {
+  let ok = 0, bad = 0, done = 0;
+  for (const tr of rows) {
+    if (!tr.isConnected) continue;
+    const v = tr.querySelector('.v');
+    const st = tr.querySelector('.st');
+    if (!v || !st || !v.value.trim()) continue;
+
+    st.className = 'st';
+    st.textContent = '校验中…';
+    try {
+      const url = v.value.trim();
+      const r = await api('/api/verify?target=' + encodeURIComponent(url));
+      if (r.ok && !/^Results for/i.test(r.official || '')) {
+        ok++;
+        st.className = 'st';
+        st.textContent = '官网名：' + r.official;
+        tr.classList.remove('badrow');
+        rememberVerify(name_of(tr), url, r.official, '');
+      } else {
+        bad++;
+        const err = r.ok ? '页面是搜索结果，不是本人' : (r.error || '打不开');
+        st.className = 'st bad';
+        st.textContent = err;
+        tr.classList.add('badrow');
+        rememberVerify(name_of(tr), url, '', err);
+      }
+    } catch (e) {
+      bad++;
+      st.className = 'st bad';
+      st.textContent = '校验失败';
+    }
+
+    done++;
+    tip('校验改动的网址 ' + done + '/' + rows.length + '：失败 ' + bad, bad > 0);
+    await new Promise(z => setTimeout(z, 250));
+  }
+  filterMap();
+  tip('改动的网址已校验：通过 ' + ok + '，失败 ' + bad, bad > 0);
+}
+
+async function save(apply) {
+  const before = snapshotMap();
+  const items = {};
+  document.querySelectorAll('#mapTable tbody tr, #mapFilledTable tbody tr').forEach(tr => {
+    const k = tr.querySelector('.k').value.trim();
+    const v = tr.querySelector('.v').value.trim();
+    if (k && v) items[k] = v;
+  });
+
+  const changed = collectChangedRows(before);
+
+  // 点了保存，上一轮的校验结果清空（改动的会在下面重新校验）
+  clearVerifyResults();
+
+  try {
+    await api('/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(items)
+    });
+    if (apply) {
+      tip('已保存 ' + Object.keys(items).length + ' 条，正在后台改名…');
+      await api('/api/apply', { method: 'POST', body: '{}' });
+      tip('已保存，后台处理中（1-3 分钟），稍后刷新看结果');
+    } else {
+      tip('已保存 ' + Object.keys(items).length + ' 条');
+    }
+    setSavedKeys(items);
+    clearAutofillCache();
+    renderMissing();
+
+    // 改过（或新填）的网址，保存后立刻校验一次
+    if (changed.length > 0) {
+      tip('已保存，正在校验改动的 ' + changed.length + ' 条网址…');
+      await verifyChangedRows(changed);
+      setTimeout(load, 4000);
+    } else {
+      setTimeout(load, apply ? 6000 : 1200);
+    }
+  } catch (e) {
+    tip('保存失败：' + e.message, true);
+  }
+}
+
+async function loadMissingOnce() {
+  try {
+    const s = await api('/api/state');
+    state.missing = s.missing;
+    state.missingReady = s.missingReady;
+    renderMissing();
+    if (!s.missingReady) setTimeout(loadMissingOnce, 4000);
+  } catch (e) {
+    setTimeout(loadMissingOnce, 6000);
+  }
+}
+
+async function load() {
+  if (!T) { tip('网址缺少令牌参数 t', true); return; }
+  try {
+    tip('读取中…');
+    state = await api('/api/state');
+    const saved = {};
+    state.mappings.forEach(m => { saved[m.name] = m.target; });
+    setSavedKeys(saved);
+    renderMap();
+    renderMissing();
+    renderIgnored();
+    loadDupes();
+    if (!window.__dupeTimer) window.__dupeTimer = setInterval(loadDupes, 120000);
+    if (!state.missingReady) setTimeout(loadMissingOnce, 4000);
+    tip('');
+  } catch (e) {
+    tip('读取失败：' + e.message + '（令牌是否正确？）', true);
+  }
+}
+
+// 「演员头像预览」展开时自动读一次，之后折叠/展开不再重复请求
+(function () {
+  const box = document.getElementById('avaBox');
+  if (!box) return;
+  box.addEventListener('toggle', () => {
+    if (box.open) loadActors(false);
+  });
+})();
+
+load();
+</script>
+</body>
+</html>

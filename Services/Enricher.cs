@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using BabepediaEnricher.Models;
@@ -421,6 +422,107 @@ namespace BabepediaEnricher.Services
         /// 把库里已经有 babepedia 资料页的演员头像，按当前裁剪设置重写一遍。
         /// 只重下「已知那一页」的头像，不重新识别演员、不动简介，用来把老的竖版头像换成方形。
         /// </summary>
+        /// <summary>先从本地缓存找演员原图（slug / 网址里的 slug / 演员名依次试），没有才联网。</summary>
+        private static byte[] CachedPortrait(RecropJob job)
+        {
+            if (job == null) return null;
+            try
+            {
+                var idx = job.Index < 1 ? 1 : job.Index;
+
+                if (!string.IsNullOrWhiteSpace(job.Slug))
+                {
+                    var hit = ShotCache.TryGetCachedPic(job.Slug, idx);
+                    if (hit != null) return hit;
+                }
+
+                if (!string.IsNullOrWhiteSpace(job.Target))
+                {
+                    var slug = BabepediaClient.ExtractSlug(job.Target);
+                    if (!string.IsNullOrWhiteSpace(slug))
+                    {
+                        var hit = ShotCache.TryGetCachedPic(slug, idx);
+                        if (hit != null) return hit;
+                    }
+                }
+
+                return ShotCache.TryGetCached(job.Person.Name, idx);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>某个媒体库里的全部演员（按名字去重），顺带给出影片数和演员条目数。</summary>
+        private Dictionary<string, PersonInfo> CollectLibraryPeople(BaseItem lib, CancellationToken ct, out int moviesCount, out int infoCount)
+        {
+            var movies = _library.GetItemList(new InternalItemsQuery
+            {
+                ParentIds = new[] { lib.InternalId },
+                Recursive = true,
+                IncludeItemTypes = new[] { "Movie" },
+                Limit = 100000
+            }) ?? new BaseItem[0];
+
+            moviesCount = movies.Count();
+            infoCount = 0;
+            var people = new Dictionary<string, PersonInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in movies)
+            {
+                if (ct.IsCancellationRequested) break;
+                var infos = _library.GetItemPeople(m);
+                if (infos == null) continue;
+                foreach (var pi in infos)
+                {
+                    if (pi == null || string.IsNullOrWhiteSpace(pi.Name)) continue;
+                    infoCount++;
+                    if (!people.ContainsKey(pi.Name)) people[pi.Name] = pi;
+                }
+            }
+
+            return people;
+        }
+
+        /// <summary>名字 → Person 条目：本地一次性查出来做对照，不逐个搜索。</summary>
+        private Dictionary<string, Person> PersonIndex()
+        {
+            var byName = new Dictionary<string, Person>(StringComparer.OrdinalIgnoreCase);
+            var all = _library.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { "Person" },
+                Recursive = true,
+                Limit = 500000
+            });
+            if (all == null) return byName;
+
+            foreach (var item in all)
+            {
+                var p = item as Person;
+                if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                if (!byName.ContainsKey(p.Name)) byName[p.Name] = p;
+            }
+
+            return byName;
+        }
+
+        // 重裁进度（页面轮询用，任务在后台跑，关掉网页也继续）
+        public static int RecropTotal, RecropDone, RecropOk, RecropFace, RecropRule, RecropNoImage, RecropFailed, RecropCache, RecropNet;
+        public static string RecropState = "未开始";
+
+        private sealed class RecropJob
+        {
+            public Person Person;
+            public string Slug;   // 条目里已经记录的 babepedia 资料页 slug
+            public string Target; // 没有 slug 时用对照表里的目标（资料页网址或名字）
+            public int Index = 1; // 用 babepedia 的第几张照片（1-4），手动换过就记住
+        }
+
+        /// <summary>
+        /// 把「插件设置里那个媒体库」的演员头像，按当前裁剪设置重写一遍。
+        /// 只重下这些演员已知资料页上的头像，不重新识别演员、不动简介。
+        /// 先按库取演员，不扫全库；库里有演员但还没采到 babepedia 页面的，会单独报个数。
+        /// </summary>
         public async Task<string> RecropAllAsync(bool dryRun, int limit, CancellationToken ct)
         {
             var cfg = Settings.Load();
@@ -429,51 +531,141 @@ namespace BabepediaEnricher.Services
                 return "裁剪已关闭：请先在插件设置里打开「裁成方形头像」。";
             }
 
-            var items = _library.GetItemList(new InternalItemsQuery
+            // 范围就是插件第一个配置项「媒体库 ID」里那个库，不是全库演员
+            long libId;
+            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
             {
-                IncludeItemTypes = new[] { "Person" },
-                Recursive = true,
-            });
+                return "媒体库 ID 没配置（插件设置第一项），不知道要重裁哪个库的演员。";
+            }
 
-            int scanned = 0, done = 0, ok = 0, failed = 0, noImage = 0;
-            if (items == null) items = new BaseItem[0];
-            foreach (var item in items)
+            var lib = _library.GetItemById(libId);
+            if (lib == null)
+            {
+                return "找不到媒体库: " + libId;
+            }
+
+            int moviesCount, infoCount;
+            var names = CollectLibraryPeople(lib, ct, out moviesCount, out infoCount);
+            var byName = PersonIndex();
+
+            // 对照表里忽略掉的演员直接跳过（巡检也不处理他们），不占重裁名额
+            var ignoredSet = IgnoreList.Load();
+            int ignored = 0;
+            if (ignoredSet.Count > 0)
+            {
+                foreach (var name in new List<string>(names.Keys))
+                {
+                    if (!IgnoreList.Contains(ignoredSet, name)) continue;
+                    names.Remove(name);
+                    ignored++;
+                }
+            }
+
+            var map = NameMap.Load();
+            var jobs = new List<RecropJob>();
+            int viaMap = 0, noPage = 0;
+            foreach (var name in names.Keys)
             {
                 if (ct.IsCancellationRequested) break;
 
-                var person = item as Person;
-                if (person == null) continue;
-                scanned++;
+                Person person;
+                if (!byName.TryGetValue(name, out person) || person == null) continue;
 
+                var job = new RecropJob { Person = person, Index = PhotoChoice.Get(person.Name) };
                 string slug;
-                if (person.ProviderIds == null
-                    || !person.ProviderIds.TryGetValue("Babepedia", out slug)
-                    || string.IsNullOrWhiteSpace(slug))
+                if (person.ProviderIds != null
+                    && person.ProviderIds.TryGetValue("Babepedia", out slug)
+                    && !string.IsNullOrWhiteSpace(slug))
                 {
-                    continue;
+                    job.Slug = slug;
                 }
-
-                if (limit > 0 && done >= limit) break;
-                done++;
-
-                try
+                else
                 {
-                    var profile = await BabepediaClient.FetchSlugAsync(slug, ct).ConfigureAwait(false);
-                    var bytes = profile == null ? null : await BabepediaClient.FetchPortraitAsync(profile, ct).ConfigureAwait(false);
-                    if (bytes == null || bytes.Length < 1024)
+                    // 还没采到资料页，但对照表里指定了网址/名字的，也一起裁
+                    var target = NameMap.Lookup(map, person.Name);
+                    if (string.IsNullOrWhiteSpace(target))
                     {
-                        noImage++;
+                        noPage++;
                         continue;
                     }
 
-                    if (dryRun)
+                    job.Target = target;
+                    viaMap++;
+                }
+
+                jobs.Add(job);
+            }
+
+            if (limit > 0 && jobs.Count > limit) jobs = jobs.Take(limit).ToList();
+
+            int done = 0, ok = 0, failed = 0, noImage = 0, face = 0, rule = 0, fromCache = 0, fromNet = 0;
+
+            RecropTotal = jobs.Count;
+            RecropDone = RecropOk = RecropFace = RecropRule = RecropNoImage = RecropFailed = RecropCache = RecropNet = 0;
+            RecropState = "裁剪中";
+            if (_log != null)
+            {
+                _log.Info(string.Format(
+                    "重裁头像开始{0}：媒体库「{1}」影片 {2} 部，演员条目 {3} 条、去重 {4} 位，忽略名单跳过 {5} 位，可重裁 {6} 位（其中对照表补 {7} 位），另有 {8} 位还没有 babepedia 页面",
+                    dryRun ? "（dryRun，未写入）" : string.Empty, lib.Name, moviesCount, infoCount, names.Count + ignored, ignored, jobs.Count, viaMap, noPage));
+            }
+
+            foreach (var job in jobs)
+            {
+                if (ct.IsCancellationRequested) break;
+                done++;
+
+                var online = false;
+                try
+                {
+                    // 先看本地缓存（babepedia-images 里存的原图），没有再打 babepedia
+                    var bytes = CachedPortrait(job);
+
+                    if (bytes == null)
                     {
-                        ok++;
-                        if (_log != null) _log.Info("[dryRun] 重裁头像: {0}", person.Name);
+                        online = true;
+
+                        BabeProfile profile = null;
+                        if (!string.IsNullOrEmpty(job.Slug))
+                        {
+                            profile = await BabepediaClient.FetchSlugAsync(job.Slug, ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            profile = await BabepediaClient.FetchByTargetAsync(job.Target, ct).ConfigureAwait(false);
+                        }
+
+                        var photoIndex = job.Index < 1 ? 1 : job.Index;
+                        bytes = profile == null ? null : await BabepediaClient.FetchShotAsync(profile, photoIndex, ct).ConfigureAwait(false);
+
+                        // 顺手写进缓存，下次重裁直接命中
+                        if (bytes != null && bytes.Length >= 1024)
+                        {
+                            var key = !string.IsNullOrWhiteSpace(job.Slug) ? job.Slug : (profile == null ? null : profile.Slug);
+                            if (!string.IsNullOrWhiteSpace(key)) ShotCache.SavePic(key, photoIndex, bytes);
+                            if (profile != null && !string.IsNullOrWhiteSpace(profile.Name)) ShotCache.SavePic(profile.Name, photoIndex, bytes);
+                        }
                     }
-                    else if (await UploadImageAsync(person, bytes, cfg, ct).ConfigureAwait(false))
+                    else
+                    {
+                        fromCache++;
+                    }
+
+                    if (bytes == null || bytes.Length < 1024)
+                    {
+                        noImage++;
+                    }
+                    else if (dryRun)
                     {
                         ok++;
+                        if (_log != null) _log.Info("[dryRun] 重裁头像: {0}", job.Person.Name);
+                    }
+                    else if (await UploadImageAsync(job.Person, bytes, cfg, ct).ConfigureAwait(false))
+                    {
+                        ok++;
+                        if (online) fromNet++;
+                        if (string.Equals(SquareCrop.LastMode, "face", StringComparison.Ordinal)) face++;
+                        else rule++;
                     }
                     else
                     {
@@ -487,13 +679,28 @@ namespace BabepediaEnricher.Services
                 catch (Exception e)
                 {
                     failed++;
-                    if (_log != null) _log.Warn("重裁头像失败 {0}: {1}", person.Name, e.Message);
+                    if (_log != null) _log.Warn("重裁头像失败 {0}: {1}", job.Person.Name, e.Message);
+                }
+
+                RecropDone = done;
+                RecropOk = ok;
+                RecropFace = face;
+                RecropRule = rule;
+                RecropNoImage = noImage;
+                RecropFailed = failed;
+                RecropCache = fromCache;
+                RecropNet = fromNet;
+
+                if (_log != null && done % 20 == 0)
+                {
+                    _log.Info(string.Format("重裁进度 {0}/{1}：成功 {2}（人脸 {3} / 规则 {4}，缓存 {5} / 下载 {6}），无图 {7}，失败 {8}",
+                        done, jobs.Count, ok, face, rule, fromCache, fromNet, noImage, failed));
                 }
 
                 try
                 {
-                    // 慢慢来，别把 babepedia 惹毛
-                    await Task.Delay(300, ct).ConfigureAwait(false);
+                    // 联网取图的才慢慢来，别把 babepedia 惹毛；缓存命中不用等
+                    await Task.Delay(online ? 300 : 20, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -501,10 +708,250 @@ namespace BabepediaEnricher.Services
                 }
             }
 
-            var msg = string.Format("重裁头像{0}：扫描 {1}，处理 {2}，成功 {3}，无图 {4}，失败 {5}",
-                dryRun ? "（dryRun，未写入）" : string.Empty, scanned, done, ok, noImage, failed);
+            RecropState = "完成";
+
+            var msg = string.Format(
+                "重裁头像{0}：媒体库「{1}」，可重裁 {2} 位（忽略名单跳过 {3} 位），本次处理 {4}，成功 {5}（人脸 {6} / 规则 {7}，缓存 {8} / 下载 {9}），无图 {10}，失败 {11}，另有 {12} 位还没有 babepedia 页面",
+                dryRun ? "（dryRun，未写入）" : string.Empty, lib.Name, jobs.Count, ignored, done, ok, face, rule, fromCache, fromNet, noImage, failed, noPage);
             if (_log != null) _log.Info(msg);
             return msg;
+        }
+
+        /// <summary>
+        /// 把某位演员的 babepedia 第 index 张照片裁好写回 Emby，并记住这个序号。
+        /// 返回 null 表示成功，否则是错误说明。
+        /// </summary>
+        public async Task<string> ApplyPhotoAsync(Person person, int index, CancellationToken ct)
+        {
+            if (person == null) return "找不到演员";
+            if (index < 1 || index > 4) index = 1;
+
+            var cfg = Settings.Load();
+            if (string.IsNullOrWhiteSpace(cfg.EmbyApiKey)) return "没配置 Emby API Key，写不了头像";
+
+            string slug;
+            if (person.ProviderIds == null
+                || !person.ProviderIds.TryGetValue("Babepedia", out slug)
+                || string.IsNullOrWhiteSpace(slug))
+            {
+                slug = null;
+            }
+
+            var map = NameMap.Load();
+            var target = NameMap.Lookup(map, person.Name);
+            if (string.IsNullOrWhiteSpace(slug) && !string.IsNullOrWhiteSpace(target))
+            {
+                slug = BabepediaClient.ExtractSlug(target);
+            }
+
+            // 先看缓存，没有再联网
+            byte[] bytes = null;
+            if (!string.IsNullOrWhiteSpace(slug)) bytes = ShotCache.TryGetCachedPic(slug, index);
+            if (bytes == null) bytes = ShotCache.TryGetCached(person.Name, index);
+            var fromCache = bytes != null;
+
+            if (bytes == null)
+            {
+                BabeProfile profile = null;
+                if (!string.IsNullOrWhiteSpace(slug))
+                {
+                    profile = await BabepediaClient.FetchSlugAsync(slug, ct).ConfigureAwait(false);
+                }
+                else if (!string.IsNullOrWhiteSpace(target))
+                {
+                    profile = await BabepediaClient.FetchByTargetAsync(target, ct).ConfigureAwait(false);
+                }
+
+                bytes = profile == null ? null : await BabepediaClient.FetchShotAsync(profile, index, ct).ConfigureAwait(false);
+                if (bytes == null && !string.IsNullOrWhiteSpace(slug)) bytes = ShotCache.GetPic(slug, index);
+
+                if (bytes != null && bytes.Length >= 1024)
+                {
+                    if (!string.IsNullOrWhiteSpace(slug)) ShotCache.SavePic(slug, index, bytes);
+                    if (profile != null && !string.IsNullOrWhiteSpace(profile.Name)) ShotCache.SavePic(profile.Name, index, bytes);
+                }
+            }
+
+            if (bytes == null || bytes.Length < 1024) return "第 " + index + " 张取不到（babepedia 上可能没有这张）";
+
+            if (!await UploadImageAsync(person, bytes, cfg, ct).ConfigureAwait(false)) return "写回 Emby 失败";
+
+            PhotoChoice.Set(person.Name, index);
+            if (_log != null)
+            {
+                _log.Info(string.Format("头像换成第 {0} 张: {1}（{2}）", index, person.Name, fromCache ? "缓存" : "新下载"));
+            }
+
+            return null;
+        }
+
+        private static string _actorsJson;
+        private static DateTime _actorsAt = DateTime.MinValue;
+
+        /// <summary>对照表页面「演员头像预览」用：本库里已有 babepedia 页面的演员清单（60 秒内复用）。</summary>
+        public string ActorsJson(CancellationToken ct)
+        {
+            if (_actorsJson != null && (DateTime.UtcNow - _actorsAt).TotalSeconds < 60) return _actorsJson;
+
+            var cfg = Settings.Load();
+            long libId;
+            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
+            {
+                return "{\"ok\":false,\"error\":\"媒体库 ID 没配置\"}";
+            }
+
+            var lib = _library.GetItemById(libId);
+            if (lib == null) return "{\"ok\":false,\"error\":\"找不到媒体库\"}";
+
+            int moviesCount, infoCount;
+            var names = CollectLibraryPeople(lib, ct, out moviesCount, out infoCount);
+            var byName = PersonIndex();
+            var map = NameMap.Load();
+            var ignoredSet = IgnoreList.Load();
+            var choices = PhotoChoice.Load();
+
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":true,\"library\":\"").Append(MiniJson.Escape(lib.Name)).Append("\",\"actors\":[");
+
+            var first = true;
+            foreach (var name in names.Keys)
+            {
+                if (ct.IsCancellationRequested) break;
+                if (IgnoreList.Contains(ignoredSet, name)) continue;
+
+                // 头像预览只显示对照表里已填网址的演员：只有他们参与补图和裁剪
+                var target = NameMap.Lookup(map, name);
+                if (string.IsNullOrWhiteSpace(target)) continue;
+
+                Person person;
+                byName.TryGetValue(name, out person);
+
+                string slug = null;
+                if (person != null && person.ProviderIds != null)
+                {
+                    string v;
+                    if (person.ProviderIds.TryGetValue("Babepedia", out v)) slug = v;
+                }
+
+                if (string.IsNullOrWhiteSpace(slug)) slug = BabepediaClient.ExtractSlug(target);
+                if (string.IsNullOrWhiteSpace(slug)) slug = target.Trim();
+                if (string.IsNullOrWhiteSpace(slug)) continue;
+
+                var url = target.Trim();
+                int idx;
+                if (!choices.TryGetValue(name, out idx) || idx < 1 || idx > 4) idx = 1;
+
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append("{\"name\":\"").Append(MiniJson.Escape(name))
+                  .Append("\",\"target\":\"").Append(MiniJson.Escape(url))
+                  .Append("\",\"index\":").Append(idx).Append('}');
+            }
+
+            sb.Append("]}");
+
+            _actorsJson = sb.ToString();
+            _actorsAt = DateTime.UtcNow;
+            return _actorsJson;
+        }
+
+        private static string _noPageJson;
+        private static DateTime _noPageAt = DateTime.MinValue;
+
+        /// <summary>
+        /// 本库里「还没有采到 babepedia 页面」的演员名单（对照表页面用）。
+        /// 判断标准和重裁一致：条目里没有 babepedia 页 slug，对照表里也没有指定地址。
+        /// </summary>
+        public string NoPageJson(CancellationToken ct)
+        {
+            if (_noPageJson != null && (DateTime.UtcNow - _noPageAt).TotalSeconds < 60) return _noPageJson;
+
+            var cfg = Settings.Load();
+            long libId;
+            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
+            {
+                return "{\"ok\":false,\"error\":\"媒体库 ID 没配置\"}";
+            }
+
+            var lib = _library.GetItemById(libId);
+            if (lib == null)
+            {
+                return "{\"ok\":false,\"error\":\"找不到媒体库\"}";
+            }
+
+            int moviesCount, infoCount;
+            var names = CollectLibraryPeople(lib, ct, out moviesCount, out infoCount);
+            var byName = PersonIndex();
+            var map = NameMap.Load();
+            var ignoredSet = IgnoreList.Load();
+
+            var dismissedSet = NoPageDismiss.Load();
+            var noPage = new List<string>();
+            var ignored = 0;
+            var withPage = 0;
+            var dismissed = 0;
+            foreach (var name in names.Keys)
+            {
+                if (ct.IsCancellationRequested) break;
+
+                if (IgnoreList.Contains(ignoredSet, name))
+                {
+                    ignored++;
+                    continue;
+                }
+
+                // 用户在对照表里删掉过条目 = 确认这个人 babepedia 上没有页面，
+                // 不再列进补全名单，否则一键补全又会按名字编出一个错网址
+                if (NoPageDismiss.Contains(dismissedSet, name))
+                {
+                    dismissed++;
+                    continue;
+                }
+
+                Person person;
+                byName.TryGetValue(name, out person);
+
+                string slug;
+                if (person != null && person.ProviderIds != null
+                    && person.ProviderIds.TryGetValue("Babepedia", out slug)
+                    && !string.IsNullOrWhiteSpace(slug))
+                {
+                    withPage++;
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(NameMap.Lookup(map, name)))
+                {
+                    withPage++;
+                    continue;
+                }
+
+                noPage.Add(name);
+            }
+
+            noPage.Sort(StringComparer.OrdinalIgnoreCase);
+
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":true,\"library\":\"").Append(MiniJson.Escape(lib.Name)).Append("\",");
+            sb.Append("\"movies\":").Append(moviesCount).Append(',');
+            sb.Append("\"entries\":").Append(infoCount).Append(',');
+            sb.Append("\"total\":").Append(names.Count).Append(',');
+            sb.Append("\"withPage\":").Append(withPage).Append(',');
+            sb.Append("\"ignored\":").Append(ignored).Append(',');
+            sb.Append("\"dismissed\":").Append(dismissed).Append(',');
+            sb.Append("\"noPage\":").Append(noPage.Count).Append(',');
+            sb.Append("\"names\":[");
+            for (var i = 0; i < noPage.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('"').Append(MiniJson.Escape(noPage[i])).Append('"');
+            }
+            sb.Append("]}");
+
+            _noPageJson = sb.ToString();
+            _noPageAt = DateTime.UtcNow;
+            if (_log != null) _log.Info(string.Format("没有 babepedia 页面的演员: {0} 位（本库演员 {1} 位）", noPage.Count, names.Count));
+            return _noPageJson;
         }
 
         public async Task<RunStats> RunAsync(long? onlyMovieId, IProgress<double> progress, CancellationToken ct, int? maxOverride = null, bool mappedOnly = false)

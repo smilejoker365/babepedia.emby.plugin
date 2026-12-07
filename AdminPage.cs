@@ -56,6 +56,9 @@ namespace BabepediaEnricher
             _gate = gate;
             _log = logs == null ? null : logs.GetLogger("BabepediaEnricher");
 
+            EnsurePage();
+            ThumbWarmer.SetLogger(_log);
+
             try
             {
                 Token = LoadToken();
@@ -116,7 +119,31 @@ namespace BabepediaEnricher
                 path = path.TrimEnd('/');
                 if (path.Length == 0) path = "/";
 
+                // /open：只允许本机/内网访问，种下令牌 cookie 后跳到对照表，省得手拼 ?t=
+                if (string.Equals(path, "/open", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!IsTrustedClient(req))
+                    {
+                        Write(ctx, 403, "text/plain; charset=utf-8", "only local network");
+                        return;
+                    }
+
+                    ctx.Response.StatusCode = 302;
+                    ctx.Response.Headers["Location"] = "/map?v=" + DateTime.UtcNow.Ticks;
+                    ctx.Response.Headers["Set-Cookie"] = "babepedia_t=" + Token + "; Path=/; HttpOnly; Max-Age=31536000; SameSite=Lax";
+                    ctx.Response.Headers["Cache-Control"] = "no-store";
+                    ctx.Response.ContentLength64 = 0;
+                    ctx.Response.Close();
+                    return;
+                }
+
                 var token = req.QueryString["t"];
+                if (string.IsNullOrEmpty(token))
+                {
+                    var cookie = req.Cookies["babepedia_t"];
+                    token = cookie == null ? null : cookie.Value;
+                }
+
                 if (!string.Equals(token, Token, StringComparison.Ordinal))
                 {
                     Write(ctx, 403, "text/plain; charset=utf-8", "forbidden");
@@ -127,8 +154,13 @@ namespace BabepediaEnricher
                 {
                     case "/":
                     case "/map":
-                        Write(ctx, 200, "text/html; charset=utf-8", LoadHtml());
-                        return;
+                        {
+                            var page = LoadHtml();
+                            var injected = page.IndexOf("babepedia-avatar-inject", StringComparison.Ordinal) >= 0;
+                            if (_log != null) _log.Info("对照表页面已返回（头像脚本{0}）", injected ? "已注入" : "未注入");
+                            Write(ctx, 200, "text/html; charset=utf-8", page);
+                            return;
+                        }
 
                     case "/api/state":
                         if (string.Equals(req.QueryString["refresh"], "1", StringComparison.Ordinal)) EnsureMissing(true);
@@ -137,6 +169,7 @@ namespace BabepediaEnricher
 
                     case "/api/save":
                         Save(req);
+                        InvalidateStateIndex();
                         Write(ctx, 200, "application/json; charset=utf-8", "{\"ok\":true}");
                         return;
 
@@ -146,15 +179,84 @@ namespace BabepediaEnricher
                         return;
 
                     case "/api/verify":
-                        Write(ctx, 200, "application/json; charset=utf-8", Verify(req.QueryString["target"]));
+                        Write(ctx, 200, "application/json; charset=utf-8", Verify(req.QueryString["target"], req.QueryString["force"]));
+                        return;
+
+                    case "/api/drop":
+                        Write(ctx, 200, "application/json; charset=utf-8", Drop(req.QueryString["name"]));
+                        return;
+
+                    case "/api/recropstatus":
+                        Write(ctx, 200, "application/json; charset=utf-8", RecropStatus());
+                        return;
+
+                    case "/api/verifyall":
+                        Write(ctx, 200, "application/json; charset=utf-8", StartVerifyAll(req.QueryString["force"]));
+                        return;
+
+                    case "/api/verifystatus":
+                        Write(ctx, 200, "application/json; charset=utf-8", VerifyAllStatus());
+                        return;
+
+                    case "/api/verifyresults":
+                        Write(ctx, 200, "application/json; charset=utf-8", VerifyAllResults());
                         return;
 
                     case "/api/refetch":
                         Write(ctx, 200, "application/json; charset=utf-8", Refetch(req.QueryString["name"]));
                         return;
 
+                    case "/api/thumb":
+                        Thumb(ctx, req.QueryString["name"], req.QueryString["i"], req.QueryString["u"], req.QueryString["src"]);
+                        return;
+
+                    case "/api/actors":
+                        {
+                            var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
+                            Write(ctx, 200, "application/json; charset=utf-8", enricher.ActorsJson(CancellationToken.None));
+                        }
+                        return;
+
+                    case "/api/photo":
+                        {
+                            var nm = req.QueryString["name"];
+                            int idx;
+                            if (!int.TryParse(req.QueryString["i"], out idx) || idx < 1 || idx > 4) idx = 1;
+
+                            var person = FindPerson(nm);
+                            if (person == null)
+                            {
+                                Write(ctx, 200, "application/json; charset=utf-8",
+                                    "{\"ok\":false,\"error\":\"库里没有这个演员\"}");
+                                return;
+                            }
+
+                            var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
+                            var err = enricher.ApplyPhotoAsync(person, idx, CancellationToken.None).GetAwaiter().GetResult();
+                            Write(ctx, 200, "application/json; charset=utf-8",
+                                err == null
+                                    ? "{\"ok\":true,\"index\":" + idx + "}"
+                                    : "{\"ok\":false,\"error\":\"" + MiniJson.Escape(err) + "\"}");
+                        }
+                        return;
+
                     case "/api/recrop":
                         Write(ctx, 200, "application/json; charset=utf-8", Recrop(req.QueryString["dry"], req.QueryString["limit"]));
+                        return;
+
+                    case "/api/nopage":
+                        {
+                            var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
+                            Write(ctx, 200, "application/json; charset=utf-8", enricher.NoPageJson(CancellationToken.None));
+                        }
+                        return;
+
+                    case "/api/nopage-restore":
+                        Write(ctx, 200, "application/json; charset=utf-8", RestoreNoPage(req.QueryString["name"]));
+                        return;
+
+                    case "/api/nopage-dismiss":
+                        Write(ctx, 200, "application/json; charset=utf-8", DismissNoPage(req.QueryString["name"]));
                         return;
 
                     case "/api/dupes":
@@ -195,17 +297,193 @@ namespace BabepediaEnricher
             }
         }
 
+        /// <summary>读取插件自带的对照表页面（嵌在 DLL 里）。</summary>
+        private static string EmbeddedPage()
+        {
+            try
+            {
+                using (var stream = typeof(AdminPage).Assembly.GetManifestResourceStream("BabepediaEnricher.Resources.babepedia-admin.html"))
+                {
+                    if (stream == null) return null;
+                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        return reader.ReadToEnd();
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>页面版本读不出来时的兜底目标版本。</summary>
+        private const int FallbackPageVersion = 34;
+
+        /// <summary>从页面文本里读 babepediaPageVersion=N；读不到当 0，比任何目标版本都旧。</summary>
+        private static int PageVersionOf(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return 0;
+            const string marker = "babepediaPageVersion=";
+            var at = html.IndexOf(marker, StringComparison.Ordinal);
+            if (at < 0) return 0;
+            at += marker.Length;
+            var end = at;
+            while (end < html.Length && html[end] >= '0' && html[end] <= '9') end++;
+            if (end == at) return 0;
+            int v;
+            return int.TryParse(html.Substring(at, end - at), out v) ? v : 0;
+        }
+
+        /// <summary>最近一次页面检查的结论，启动日志里打出来，方便确认到底升没升级。</summary>
+        public static string PageStatus { get; private set; } = "未检查";
+
+        /// <summary>判断磁盘上这份页面要不要换成插件自带的那一版。</summary>
+        private static bool NeedsUpgrade(string current, string desired, out int have, out int want, out string why)
+        {
+            have = PageVersionOf(current);
+            want = PageVersionOf(desired);
+            if (want <= 0) want = FallbackPageVersion;
+            why = "已是最新";
+
+            if (current == desired) return false;
+
+            // 版本号一样但自带页面里的按钮磁盘那份没有（改页面时忘了升版本），也照样升级
+            const string recrop = "onclick=\"recropAll()\"";
+            var missingButton = desired.IndexOf(recrop, StringComparison.Ordinal) >= 0
+                                && current.IndexOf(recrop, StringComparison.Ordinal) < 0;
+
+            var ours = current.IndexOf("babepediaNativeAvatar", StringComparison.Ordinal) >= 0;
+            if (!ours)
+            {
+                // 不是插件管理的页面就不动，除非它就是旧版官方页面
+                if (current.IndexOf("<title>Babepedia 演员对照表</title>", StringComparison.Ordinal) < 0)
+                {
+                    why = "自定义版，保持不动";
+                    return false;
+                }
+                why = "旧版官方页面";
+                return true;
+            }
+
+            if (have < want) { why = "插件页面版本旧"; return true; }
+            if (missingButton) { why = "缺重裁按钮"; return true; }
+            return false;
+        }
+
+        /// <summary>
+        /// 让配置目录里的 babepedia-admin.html 变成插件自带的那一版：
+        /// 没有就写；旧版插件页面或旧版官方页面就备份后升级；用户自己改过的页面不动。
+        /// 版本号按数字比大小，不再写死某一个版本串。
+        /// </summary>
+        private static void EnsurePage()
+        {
+            try
+            {
+                var desired = EmbeddedPage();
+                if (string.IsNullOrEmpty(desired))
+                {
+                    PageStatus = "自带页面资源缺失";
+                    if (_log != null) _log.Warn("自带对照表页面资源缺失，继续用磁盘上的页面");
+                    return;
+                }
+
+                if (!File.Exists(HtmlPath))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(HtmlPath));
+                    File.WriteAllText(HtmlPath, desired, new UTF8Encoding(false));
+                    PageStatus = string.Format("v{0} 已写入（{1} 字节）", PageVersionOf(desired), desired.Length);
+                    if (_log != null) _log.Info("对照表页面 " + PageStatus);
+                    return;
+                }
+
+                var current = File.ReadAllText(HtmlPath);
+                int have, want;
+                string why;
+                if (!NeedsUpgrade(current, desired, out have, out want, out why))
+                {
+                    PageStatus = string.Format("v{0} 就位（{1} 字节，{2}）", PageVersionOf(current), current.Length, why);
+                    if (_log != null) _log.Info("对照表页面 " + PageStatus);
+                    return;
+                }
+
+                var backup = HtmlPath + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                File.Copy(HtmlPath, backup, true);
+                File.WriteAllText(HtmlPath, desired, new UTF8Encoding(false));
+                PageStatus = string.Format("v{0} → v{1} 已升级（{2} 字节，旧版备份 {3}）",
+                    have, want, desired.Length, Path.GetFileName(backup));
+                if (_log != null) _log.Info("对照表页面 " + PageStatus);
+            }
+            catch (Exception e)
+            {
+                PageStatus = "检查失败: " + e.Message;
+                if (_log != null) _log.Warn("对照表页面就位失败: " + e.Message);
+            }
+        }
+
         private static string LoadHtml()
         {
             try
             {
-                if (File.Exists(HtmlPath)) return File.ReadAllText(HtmlPath);
+                if (File.Exists(HtmlPath))
+                {
+                    var current = File.ReadAllText(HtmlPath);
+                    var desired = EmbeddedPage();
+                    int have, want;
+                    string why;
+                    if (!string.IsNullOrEmpty(desired) && NeedsUpgrade(current, desired, out have, out want, out why))
+                    {
+                        // 磁盘那份写不进去时（比如权限问题），至少别让人对着旧页面
+                        return InjectAvatarScript(desired);
+                    }
+                    return InjectAvatarScript(current);
+                }
             }
             catch (Exception)
             {
             }
 
+            // 文件丢了就用自带页面，别让用户对着 404 发愣
+            var embedded = EmbeddedPage();
+            if (!string.IsNullOrEmpty(embedded)) return InjectAvatarScript(embedded);
+
             return "<!doctype html><meta charset=\"utf-8\"><h1>找不到 babepedia-admin.html</h1><p>请把网页文件放到 " + HtmlPath + "</p>";
+        }
+
+        /// <summary>
+        /// 在返回页面时追加一段小脚本：给对照表里已填网址的每一行加一个方形头像预览。
+        /// 不改磁盘上的 babepedia-admin.html，避免覆盖用户自己的页面改动。
+        /// </summary>
+        private static string InjectAvatarScript(string html)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(html)) return html;
+                if (html.IndexOf("babepedia-avatar-inject", StringComparison.Ordinal) >= 0) return html;
+                // 页面本身已经带头像预览的就不再注入，免得一行挂两张图
+                if (html.IndexOf("babepediaNativeAvatar", StringComparison.Ordinal) >= 0) return html;
+                // 只要是我们自己版本的页面（带页面版本号），就不再注入：头像预览在独立板块里
+                if (html.IndexOf("babepediaPageVersion=", StringComparison.Ordinal) >= 0) return html;
+
+                string js;
+                using (var stream = typeof(AdminPage).Assembly.GetManifestResourceStream("BabepediaEnricher.Resources.admin-avatar.js"))
+                {
+                    if (stream == null) return html;
+                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        js = reader.ReadToEnd();
+                    }
+                }
+
+                var tag = "<script id=\"babepedia-avatar-inject\">" + js + "</script>";
+                var idx = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0) return html.Substring(0, idx) + tag + html.Substring(idx);
+                return html + tag;
+            }
+            catch (Exception)
+            {
+                return html;
+            }
         }
 
         private static void Save(HttpListenerRequest req)
@@ -297,12 +575,197 @@ namespace BabepediaEnricher
             return "{\"ok\":true,\"merged\":" + n + "}";
         }
 
+        /// <summary>返回裁剪后的演员头像（JPEG）。给对照表网页每行显示效果用。</summary>
+        private static void Thumb(HttpListenerContext ctx, string name, string index, string target, string src)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                Write(ctx, 400, "text/plain; charset=utf-8", "missing name");
+                return;
+            }
+
+            int i;
+            if (!int.TryParse(index, out i) || i < 1) i = 1;
+
+            var size = 160;
+            int.TryParse(ctx.Request.QueryString["s"], out size);
+            if (size < 48) size = 48;
+            if (size > 512) size = 512;
+
+            // 先从 Emby 本地取（已经入库的演员头像就是插件裁好的那张，快且不访问外网），
+            // 只有库里没有头像时才回退到 babepedia。
+            // src=bb：不要 Emby 里的图，只要 babepedia 原图（头像预览板块用）
+            var forceBb = string.Equals(src, "bb", StringComparison.OrdinalIgnoreCase);
+
+            byte[] bytes = null;
+            if (!forceBb)
+            {
+                try
+                {
+                    bytes = EmbyAvatar(name, size);
+                }
+                catch (Exception)
+                {
+                    bytes = null;
+                }
+            }
+
+            // 对照表里的网址 slug 才是 babepedia 那边的真实名字。
+            // 演员在 Emby 里的名字和页面名字不一致时（404Hotfound vs Hot_404_Found），必须按 slug 找图。
+            var slug = BabepediaClient.ExtractSlug(target);
+            if (string.IsNullOrWhiteSpace(slug) && !string.IsNullOrWhiteSpace(target) && target.IndexOf('/') < 0)
+            {
+                slug = target.Trim();
+            }
+
+            if (bytes == null && !string.IsNullOrWhiteSpace(slug))
+            {
+                try
+                {
+                    bytes = ShotCache.TryGetCachedPic(slug, i);
+                }
+                catch (Exception)
+                {
+                    bytes = null;
+                }
+            }
+
+            if (bytes == null)
+            {
+                // 回退只读磁盘缓存：页面一次开几十张图，绝不能在这里现场抓外网，
+                // 否则会把请求线程占满，反代等不到响应就是 502。
+                try
+                {
+                    bytes = ShotCache.TryGetCached(name, i);
+                }
+                catch (Exception)
+                {
+                    bytes = null;
+                }
+            }
+
+            if (bytes != null && bytes.Length > 0)
+            {
+                try
+                {
+                    bytes = SquareCrop.Apply(bytes, Settings.Load());
+                    bytes = SquareCrop.ResizeJpeg(bytes, size);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            if (bytes == null || bytes.Length == 0)
+            {
+                // 本地没有：按 slug 排进后台预热队列，本次直接 404，页面不会卡住
+                ThumbWarmer.Enqueue(name, slug, i);
+                Write(ctx, 404, "text/plain; charset=utf-8", "no image");
+                return;
+            }
+
+            // 图片内容不常变，让浏览器自己缓存，别每次打开页面都重来一遍
+            string etag;
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            {
+                etag = "\"" + BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", string.Empty).Substring(0, 16) + "\"";
+            }
+
+            var inm = ctx.Request.Headers["If-None-Match"];
+            if (!string.IsNullOrEmpty(inm) && string.Equals(inm, etag, StringComparison.Ordinal))
+            {
+                ctx.Response.StatusCode = 304;
+                ctx.Response.Headers["ETag"] = etag;
+                ctx.Response.Headers["Cache-Control"] = "public, max-age=86400";
+                ctx.Response.ContentLength64 = 0;
+                ctx.Response.Close();
+                return;
+            }
+
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = "image/jpeg";
+            ctx.Response.Headers["Cache-Control"] = "public, max-age=86400";
+            ctx.Response.Headers["ETag"] = etag;
+            ctx.Response.ContentLength64 = bytes.Length;
+            ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+            ctx.Response.Close();
+        }
+
+        private static readonly System.Net.Http.HttpClient EmbyHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+
+        /// <summary>从 Emby 自己的图片接口取演员头像（本地回环，不走外网）。库里没图返回 null。</summary>
+        private static byte[] EmbyAvatar(string name, int size)
+        {
+            var person = FindPerson(name);
+            if (person == null) return null;
+
+            var cfg = Settings.Load();
+            if (string.IsNullOrWhiteSpace(cfg.EmbyApiKey)) return null;
+
+            var baseUrl = string.IsNullOrWhiteSpace(cfg.EmbyBaseUrl) ? "http://127.0.0.1:8096" : cfg.EmbyBaseUrl.TrimEnd('/');
+            var url = baseUrl + "/Items/" + person.InternalId + "/Images/Primary?maxWidth=" + size + "&maxHeight=" + size
+                      + "&quality=90&api_key=" + Uri.EscapeDataString(cfg.EmbyApiKey);
+            try
+            {
+                using (var resp = EmbyHttp.GetAsync(url).GetAwaiter().GetResult())
+                {
+                    if (!resp.IsSuccessStatusCode) return null;
+                    var bytes = resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                    return bytes != null && bytes.Length > 512 ? bytes : null;
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>只允许本机和内网（10/8、172.16/12、192.168/16）访问免参数入口。</summary>
+        private static bool IsTrustedClient(HttpListenerRequest req)
+        {
+            try
+            {
+                var ep = req.RemoteEndPoint;
+                if (ep == null) return false;
+
+                var ip = ep.Address;
+                if (IPAddress.IsLoopback(ip)) return true;
+                if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+
+                var b = ip.GetAddressBytes();
+                if (b.Length != 4) return false;
+                if (b[0] == 10) return true;
+                if (b[0] == 192 && b[1] == 168) return true;
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static int _recropRunning;
 
         /// <summary>
         /// 把库里已有 babepedia 资料页的演员头像按当前裁剪设置重写一遍。
         /// 后台异步跑，接口立刻返回；进度看日志。dry=1 时只统计不写入。
         /// </summary>
+        private static string RecropStatus()
+        {
+            return "{\"ok\":true,\"running\":" + (_recropRunning == 1 ? "true" : "false")
+                   + ",\"total\":" + Enricher.RecropTotal
+                   + ",\"done\":" + Enricher.RecropDone
+                   + ",\"okCount\":" + Enricher.RecropOk
+                   + ",\"face\":" + Enricher.RecropFace
+                   + ",\"rule\":" + Enricher.RecropRule
+                   + ",\"cache\":" + Enricher.RecropCache
+                   + ",\"net\":" + Enricher.RecropNet
+                   + ",\"noImage\":" + Enricher.RecropNoImage
+                   + ",\"failed\":" + Enricher.RecropFailed
+                   + ",\"state\":\"" + MiniJson.Escape(Enricher.RecropState ?? string.Empty) + "\"}";
+        }
+
         private static string Recrop(string dry, string limit)
         {
             if (Interlocked.CompareExchange(ref _recropRunning, 1, 0) == 1)
@@ -324,6 +787,7 @@ namespace BabepediaEnricher
                 }
                 catch (Exception e)
                 {
+                    Enricher.RecropState = "出错: " + e.Message;
                     if (_log != null) _log.Warn("重裁头像任务失败: " + e.Message);
                 }
                 finally
@@ -415,11 +879,145 @@ namespace BabepediaEnricher
             return "{\"ok\":true}";
         }
 
-        private static string Verify(string target)
+        /// <summary>
+        /// 从对照表删掉一个演员：同时清掉条目上记录的 babepedia 页面 id 和已选照片，
+        /// 免得删除后他还顶着错误的页面出现在头像预览里。
+        /// </summary>
+        private static string Drop(string name)
         {
+            name = (name ?? string.Empty).Trim();
+            if (name.Length == 0) return "{\"ok\":false,\"error\":\"缺少名字\"}";
+
+            var removedMap = false;
+            try
+            {
+                removedMap = NameMap.Remove(name);
+            }
+            catch (Exception)
+            {
+            }
+
+            var cleared = false;
+            try
+            {
+                var person = FindPerson(name);
+                if (person != null && person.ProviderIds != null && person.ProviderIds.Remove("Babepedia"))
+                {
+                    Enricher.StampAndSave(_library, person);
+                    cleared = true;
+                }
+            }
+            catch (Exception e)
+            {
+                if (_log != null) _log.Warn("清理 babepedia 页面记录失败: " + e.Message);
+            }
+
+            try
+            {
+                PhotoChoice.Clear(name);
+            }
+            catch (Exception)
+            {
+            }
+
+            // 在对照表里删掉条目 = 确认 babepedia 上没有这个人：
+            // 记下来，别再让它出现在「还没有 babepedia 页面的演员」里被一键补全编出个错网址
+            var dismissed = false;
+            try
+            {
+                // 只对「本来在对照表里、被删掉」的条目下结论；没保存过的临时行删掉不算
+                if (removedMap)
+                {
+                    NoPageDismiss.Add(name);
+                    dismissed = true;
+                }
+            }
+            catch (Exception e)
+            {
+                if (_log != null) _log.Warn("记录「无页面」名单失败: " + e.Message);
+            }
+
+            InvalidateStateIndex();
+            MarkMissingStale();
+            if (_log != null) _log.Info(string.Format("删除对照表条目: {0}（映射 {1}，页面记录 {2}，已记为没有页面）", name, removedMap ? "已删" : "本来没有", cleared ? "已清" : "本来没有"));
+
+            return "{\"ok\":true,\"removed\":" + (removedMap ? "true" : "false")
+                   + ",\"cleared\":" + (cleared ? "true" : "false")
+                   + ",\"dismissed\":" + (dismissed ? "true" : "false") + "}";
+        }
+
+        /// <summary>
+        /// 名单里单独把某个人标成「babepedia 上没有页面」：不进补全名单，也不会被一键补全填网址。
+        /// </summary>
+        private static string DismissNoPage(string name)
+        {
+            try
+            {
+                var one = (name ?? string.Empty).Trim();
+                if (one.Length == 0) return "{\"ok\":false,\"error\":\"缺少名字\"}";
+
+                NoPageDismiss.Add(one);
+                if (_log != null) _log.Info("标记为没有 babepedia 页面: " + one);
+                return "{\"ok\":true,\"dismissed\":true}";
+            }
+            catch (Exception e)
+            {
+                return "{\"ok\":false,\"error\":\"" + MiniJson.Escape(e.Message) + "\"}";
+            }
+        }
+
+        /// <summary>
+        /// 把「已确认没有 babepedia 页面」的名字放回补全名单：带 name 恢复一位，不带就全部恢复。
+        /// </summary>
+        private static string RestoreNoPage(string name)
+        {
+            try
+            {
+                var one = (name ?? string.Empty).Trim();
+                if (one.Length > 0)
+                {
+                    NoPageDismiss.Remove(one);
+                    if (_log != null) _log.Info("「没有页面」名单放回一位: " + one);
+                    return "{\"ok\":true,\"restored\":1}";
+                }
+
+                var n = NoPageDismiss.ClearAll();
+                if (_log != null) _log.Info(string.Format("「没有页面」名单已全部放回（{0} 位）", n));
+                return "{\"ok\":true,\"restored\":" + n + "}";
+            }
+            catch (Exception e)
+            {
+                return "{\"ok\":false,\"error\":\"" + MiniJson.Escape(e.Message) + "\"}";
+            }
+        }
+
+        private sealed class VerifyOutcome
+        {
+            public bool Ok;
+            public bool Cached;
+            public string Official = string.Empty;
+            public string Slug = string.Empty;
+            public int Sections;
+            public string Error = string.Empty;
+        }
+
+        private static VerifyOutcome VerifyCore(string target, bool bypassCache)
+        {
+            var result = new VerifyOutcome();
+
             if (string.IsNullOrWhiteSpace(target))
             {
-                return "{\"ok\":false,\"error\":\"请先填 babepedia 名字或网址\"}";
+                result.Error = "请先填 babepedia 名字或网址";
+                return result;
+            }
+
+            string cachedOfficial;
+            if (!bypassCache && VerifyCache.TryGet(target, out cachedOfficial))
+            {
+                result.Ok = true;
+                result.Cached = true;
+                result.Official = cachedOfficial ?? string.Empty;
+                return result;
             }
 
             BabeProfile profile;
@@ -429,22 +1027,180 @@ namespace BabepediaEnricher
             }
             catch (Exception e)
             {
-                return "{\"ok\":false,\"error\":\"" + MiniJson.Escape(e.Message) + "\"}";
+                result.Error = e.Message;
+                return result;
             }
 
             if (profile == null)
             {
                 var reason = BabepediaClient.LastError;
-                if (string.IsNullOrWhiteSpace(reason))
-                {
-                    reason = "打不开这个资料页";
-                }
-
-                return "{\"ok\":false,\"error\":\"" + MiniJson.Escape(reason) + "\"}";
+                result.Error = string.IsNullOrWhiteSpace(reason) ? "打不开这个资料页" : reason;
+                return result;
             }
 
-            return "{\"ok\":true,\"official\":\"" + MiniJson.Escape(profile.Name) + "\",\"slug\":\""
-                   + MiniJson.Escape(profile.Slug) + "\",\"sections\":" + profile.Sections.Count + "}";
+            try
+            {
+                VerifyCache.Put(target, profile.Name);
+            }
+            catch (Exception)
+            {
+            }
+
+            result.Ok = true;
+            result.Official = profile.Name ?? string.Empty;
+            result.Slug = profile.Slug ?? string.Empty;
+            result.Sections = profile.Sections == null ? 0 : profile.Sections.Count;
+            return result;
+        }
+
+        private static string Verify(string target, string force)
+        {
+            var r = VerifyCore(target, string.Equals(force, "1", StringComparison.Ordinal));
+            if (!r.Ok)
+            {
+                return "{\"ok\":false,\"error\":\"" + MiniJson.Escape(r.Error) + "\"}";
+            }
+
+            return "{\"ok\":true,\"cached\":" + (r.Cached ? "true" : "false")
+                   + ",\"official\":\"" + MiniJson.Escape(r.Official)
+                   + "\",\"slug\":\"" + MiniJson.Escape(r.Slug)
+                   + "\",\"sections\":" + r.Sections + "}";
+        }
+
+        // ---- 服务端后台校验全部网址（手机可以锁屏/换 App）----
+        private static int _verifyAllRunning;
+        private static int _verifyAllTotal, _verifyAllDone, _verifyAllOk, _verifyAllBad;
+        private static string _verifyAllState = "未开始";
+        private static readonly List<string[]> _verifyAllFails = new List<string[]>();
+        private static readonly List<string[]> _verifyAllResults = new List<string[]>(); // name, official, error
+
+        public static string StartVerifyAll(string force)
+        {
+            if (Interlocked.CompareExchange(ref _verifyAllRunning, 1, 0) == 1)
+            {
+                return "{\"ok\":false,\"error\":\"已经在后台校验，等它跑完\"}";
+            }
+
+            var bypass = string.Equals(force, "1", StringComparison.Ordinal);
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    _verifyAllTotal = _verifyAllDone = _verifyAllOk = _verifyAllBad = 0;
+                    _verifyAllState = "准备中";
+                    lock (_verifyAllFails) { _verifyAllFails.Clear(); }
+                    lock (_verifyAllResults) { _verifyAllResults.Clear(); }
+
+                    var map = NameMap.Load();
+                    var items = map.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).ToList();
+                    _verifyAllTotal = items.Count;
+                    if (_log != null) _log.Info(string.Format("后台校验开始：{0} 条网址{1}", items.Count, bypass ? "（忽略缓存）" : string.Empty));
+
+                    foreach (var kv in items)
+                    {
+                        _verifyAllDone++;
+                        _verifyAllState = kv.Key;
+
+                        var outcome = VerifyCore(kv.Value, bypass);
+                        lock (_verifyAllResults)
+                        {
+                            if (_verifyAllResults.Count < 5000)
+                            {
+                                _verifyAllResults.Add(new[]
+                                {
+                                    kv.Key,
+                                    outcome.Ok ? (outcome.Official ?? string.Empty) : string.Empty,
+                                    outcome.Ok ? string.Empty : (outcome.Error ?? "打不开")
+                                });
+                            }
+                        }
+
+                        if (outcome.Ok)
+                        {
+                            _verifyAllOk++;
+                        }
+                        else
+                        {
+                            _verifyAllBad++;
+                            lock (_verifyAllFails)
+                            {
+                                if (_verifyAllFails.Count < 500)
+                                {
+                                    _verifyAllFails.Add(new[] { kv.Key, kv.Value ?? string.Empty, outcome.Error ?? string.Empty });
+                                }
+                            }
+                        }
+
+                        if (_verifyAllDone % 10 == 0 && _log != null)
+                        {
+                            _log.Info(string.Format("后台校验进度 {0}/{1}：失败 {2}", _verifyAllDone, _verifyAllTotal, _verifyAllBad));
+                        }
+                    }
+
+                    _verifyAllState = "完成";
+                    if (_log != null)
+                    {
+                        _log.Info(string.Format("后台校验完成：共 {0} 条，失败 {1} 条", _verifyAllTotal, _verifyAllBad));
+                    }
+                }
+                catch (Exception e)
+                {
+                    _verifyAllState = "出错: " + e.Message;
+                    if (_log != null) _log.Warn("后台校验失败: " + e.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _verifyAllRunning, 0);
+                }
+            });
+
+            return "{\"ok\":true,\"started\":true}";
+        }
+
+        public static string VerifyAllResults()
+        {
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":true,\"running\":").Append(_verifyAllRunning == 1 ? "true" : "false");
+            sb.Append(",\"results\":[");
+            lock (_verifyAllResults)
+            {
+                for (var i = 0; i < _verifyAllResults.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var r = _verifyAllResults[i];
+                    sb.Append("{\"name\":\"").Append(MiniJson.Escape(r[0]))
+                      .Append("\",\"official\":\"").Append(MiniJson.Escape(r[1]))
+                      .Append("\",\"error\":\"").Append(MiniJson.Escape(r[2])).Append("\"}");
+                }
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        public static string VerifyAllStatus()
+        {
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":true,\"running\":").Append(_verifyAllRunning == 1 ? "true" : "false");
+            sb.Append(",\"total\":").Append(_verifyAllTotal);
+            sb.Append(",\"done\":").Append(_verifyAllDone);
+            sb.Append(",\"okCount\":").Append(_verifyAllOk);
+            sb.Append(",\"bad\":").Append(_verifyAllBad);
+            sb.Append(",\"state\":\"").Append(MiniJson.Escape(_verifyAllState ?? string.Empty)).Append("\"");
+            sb.Append(",\"failures\":[");
+            lock (_verifyAllFails)
+            {
+                for (var i = 0; i < _verifyAllFails.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var f = _verifyAllFails[i];
+                    sb.Append("{\"name\":\"").Append(MiniJson.Escape(f[0]))
+                      .Append("\",\"target\":\"").Append(MiniJson.Escape(f[1]))
+                      .Append("\",\"error\":\"").Append(MiniJson.Escape(f[2])).Append("\"}");
+                }
+            }
+            sb.Append("]}");
+            return sb.ToString();
         }
 
         private static void Apply()
@@ -475,8 +1231,98 @@ namespace BabepediaEnricher
             });
         }
 
+        private static Dictionary<string, Person> _idxPersons;
+        private static Dictionary<long, int> _idxLinks;
+        private static DateTime _idxAt = DateTime.MinValue;
+
+        /// <summary>对照表保存/应用后让索引失效，下次打开页面重算。</summary>
+        public static void InvalidateStateIndex()
+        {
+            _idxAt = DateTime.MinValue;
+        }
+
+        /// <summary>
+        /// 对照表页面要显示「库里有没有、关联几部影片」。
+        /// 以前每个条目都去查一次库（两条查询 × 800 条），页面就卡死了；
+        /// 现在整库扫一遍建两个字典，60 秒内复用。
+        /// </summary>
+        private static void EnsureStateIndex()
+        {
+            if (_idxPersons != null && (DateTime.UtcNow - _idxAt).TotalSeconds < 60) return;
+
+            var persons = new Dictionary<string, Person>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var all = _library.GetItemList(new InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { "Person" },
+                    Recursive = true,
+                    Limit = 500000
+                });
+                if (all != null)
+                {
+                    foreach (var item in all)
+                    {
+                        var p = item as Person;
+                        if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                        if (!persons.ContainsKey(p.Name)) persons[p.Name] = p;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            var links = new Dictionary<long, int>();
+            try
+            {
+                long libId;
+                var lib = long.TryParse(Settings.Load().LibraryId, out libId) ? _library.GetItemById(libId) : null;
+                if (lib != null)
+                {
+                    var movies = _library.GetItemList(new InternalItemsQuery
+                    {
+                        ParentIds = new[] { lib.InternalId },
+                        Recursive = true,
+                        IncludeItemTypes = new[] { "Movie" },
+                        Limit = 100000
+                    });
+                    if (movies != null)
+                    {
+                        foreach (var m in movies)
+                        {
+                            var infos = _library.GetItemPeople(m);
+                            if (infos == null) continue;
+
+                            var seen = new HashSet<long>();
+                            foreach (var pi in infos)
+                            {
+                                if (pi == null || string.IsNullOrWhiteSpace(pi.Name)) continue;
+                                Person p;
+                                if (!persons.TryGetValue(pi.Name, out p) || p == null) continue;
+                                if (!seen.Add(p.InternalId)) continue;
+
+                                int c;
+                                links.TryGetValue(p.InternalId, out c);
+                                links[p.InternalId] = c + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            _idxPersons = persons;
+            _idxLinks = links;
+            _idxAt = DateTime.UtcNow;
+        }
+
         private static string BuildState()
         {
+            var startedAt = DateTime.UtcNow;
+
             var map = NameMap.Load();
             var sb = new StringBuilder();
             sb.Append("{\"ok\":true,\"port\":").Append(Port).Append(",\"mappings\":[");
@@ -487,29 +1333,11 @@ namespace BabepediaEnricher
                 if (!first) sb.Append(',');
                 first = false;
 
-                var person = FindPerson(kv.Key);
-                var applied = false;
-                var official = GuessOfficial(kv.Value);
-
-                if (person == null && !string.IsNullOrWhiteSpace(official))
-                {
-                    var merged = FindPerson(official);
-                    if (merged != null)
-                    {
-                        person = merged;
-                        applied = true;
-                    }
-                }
-
-                var links = person == null ? 0 : CountLibraryMovies(person.InternalId);
-
+                // 页面只关心「演员名 + 网址」，库里关联多少部影片不再查（800 条映射时那样会把页面拖死）
                 sb.Append("{\"name\":\"").Append(MiniJson.Escape(kv.Key))
                   .Append("\",\"target\":\"").Append(MiniJson.Escape(kv.Value))
-                  .Append("\",\"found\":").Append(person != null ? "true" : "false")
-                  .Append(",\"applied\":").Append(applied ? "true" : "false")
-                  .Append(",\"official\":\"").Append(MiniJson.Escape(official ?? string.Empty))
-                  .Append("\",\"links\":").Append(links)
-                  .Append('}');
+                  .Append("\",\"official\":\"").Append(MiniJson.Escape(GuessOfficial(kv.Value) ?? string.Empty))
+                  .Append('"').Append('}');
             }
 
             sb.Append("],\"ignored\":[");
@@ -525,6 +1353,13 @@ namespace BabepediaEnricher
             sb.Append(",\"missing\":");
             sb.Append(GetMissingJson());
             sb.Append('}');
+
+            var cost = (DateTime.UtcNow - startedAt).TotalMilliseconds;
+            if (_log != null && cost > 3000)
+            {
+                _log.Warn(string.Format("对照表状态生成偏慢: {0}ms（条目 {1} 条）", (int)cost, map.Count));
+            }
+
             return sb.ToString();
         }
 
@@ -775,6 +1610,9 @@ namespace BabepediaEnricher
             var data = Encoding.UTF8.GetBytes(body ?? string.Empty);
             ctx.Response.StatusCode = code;
             ctx.Response.ContentType = contentType;
+            // 手机上没法强制刷新，页面和接口一律不缓存，改完普通刷新就能拿到新版
+            ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            ctx.Response.Headers["Pragma"] = "no-cache";
             ctx.Response.ContentLength64 = data.Length;
             ctx.Response.OutputStream.Write(data, 0, data.Length);
             ctx.Response.Close();

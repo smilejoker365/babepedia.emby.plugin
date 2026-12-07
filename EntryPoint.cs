@@ -46,6 +46,11 @@ namespace BabepediaEnricher
             StartSweeper();
             _log.Info("BabepediaEnricher 已启动，监听新入库影片");
             _log.Info("方形头像裁剪自检: {0}", Services.SquareCrop.SelfTest());
+            var faceUrl = Services.FaceDetector.Resolve(Settings.Load().FaceDetectorUrl);
+            _log.Info(faceUrl == null
+                ? "人脸检测服务未启用，按固定规则裁剪"
+                : "人脸检测服务已连接: " + faceUrl);
+            _log.Info("对照表页面: {0}", AdminPage.PageStatus);
         }
 
         private void StartSweeper()

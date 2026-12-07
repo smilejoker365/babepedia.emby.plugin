@@ -6,8 +6,8 @@
     <RootNamespace>BabepediaEnricher</RootNamespace>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
-    <AssemblyVersion>1.0.0.47</AssemblyVersion>
-    <FileVersion>1.0.0.47</FileVersion>
+    <AssemblyVersion>1.0.0.97</AssemblyVersion>
+    <FileVersion>1.0.0.97</FileVersion>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\logo.png" />
+    <EmbeddedResource Include="Resources\admin-avatar.js" LogicalName="BabepediaEnricher.Resources.admin-avatar.js" />
+    <EmbeddedResource Include="Resources\babepedia-admin.html" LogicalName="BabepediaEnricher.Resources.babepedia-admin.html" />
   </ItemGroup>
 
   <!-- 把实际参与编译的 ImageSharp 程序集原样嵌进插件 DLL：单文件发布，插件目录里只放一个 dll 就够 -->
