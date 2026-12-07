@@ -38,6 +38,9 @@ namespace BabepediaEnricher.Services
         private readonly IItemRepository _repo;
         private readonly ILogger _log;
 
+        // 一批里只打一次「人脸服务无响应」，免得几百行重复
+        private bool _faceFallbackWarned;
+
         public Enricher(ILibraryManager library, IProviderManager providers, IDirectoryService dirs, ILogManager logs, IItemRepository repo = null)
         {
             _library = library;
@@ -289,6 +292,17 @@ namespace BabepediaEnricher.Services
             {
                 _log.Warn("头像裁剪失败，已保留原图: " + SquareCrop.LastError);
                 SquareCrop.LastError = null;
+            }
+            if (_log != null)
+            {
+                var viaFace = string.Equals(SquareCrop.LastMode, "face", StringComparison.Ordinal);
+                _log.Debug("头像裁剪方式: {0}（{1}）", viaFace ? "人脸" : "固定规则", person.Name);
+                if (!viaFace && !_faceFallbackWarned && SquareCrop.LastRuleReason != null
+                    && SquareCrop.LastRuleReason.StartsWith("人脸检测服务无响应", StringComparison.Ordinal))
+                {
+                    _faceFallbackWarned = true;
+                    _log.Warn("人脸检测服务无响应，这批头像按固定规则裁剪: " + SquareCrop.LastRuleReason);
+                }
             }
 
             var baseUrl = string.IsNullOrWhiteSpace(cfg.EmbyBaseUrl) ? "http://127.0.0.1:8096" : cfg.EmbyBaseUrl.TrimEnd('/');
@@ -959,6 +973,9 @@ namespace BabepediaEnricher.Services
             var cfg = Settings.Load();
             var map = NameMap.Load();
             var stats = new RunStats();
+            _faceFallbackWarned = false;
+            var faceStart = SquareCrop.FaceCount;
+            var ruleStart = SquareCrop.RuleCount;
 
             long libId;
             if (!long.TryParse(cfg.LibraryId, out libId))
@@ -1291,6 +1308,13 @@ namespace BabepediaEnricher.Services
 
             _log.Info("完成: 更新 {0}（图 {1} / 简介 {2}），改名 {3}，跳过 {4}，无页面 {5}，失败 {6}",
                 stats.Updated, stats.Images, stats.Overviews, stats.Renamed, stats.Skipped, stats.Unmatched, stats.Failed);
+
+            var faceRun = SquareCrop.FaceCount - faceStart;
+            var ruleRun = SquareCrop.RuleCount - ruleStart;
+            if (faceRun + ruleRun > 0)
+            {
+                _log.Info("本次头像裁剪: 人脸 {0} 张 / 固定规则 {1} 张", faceRun, ruleRun);
+            }
 
             WriteReport(stats);
 

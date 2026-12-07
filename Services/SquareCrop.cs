@@ -102,9 +102,17 @@ namespace BabepediaEnricher.Services
             }
         }
 
-        /// <summary>按设置裁成正方形并缩放，输出 JPEG；关闭、解码失败或参数异常时返回原字节。</summary>
         /// <summary>最近一次裁剪用的方式：face / rule，便于日志确认人脸服务是否生效。</summary>
         public static string LastMode = "rule";
+
+        /// <summary>最近一次回退固定规则的原因（只在 LastMode=rule 时有意义），写日志用。</summary>
+        public static string LastRuleReason = "人脸检测服务未启用";
+
+        /// <summary>本进程累计：用人脸裁了多少张、回退固定规则多少张，用于跑完一批后汇总。</summary>
+        public static int FaceCount;
+        public static int RuleCount;
+
+        /// <summary>按设置裁成正方形并缩放，输出 JPEG；关闭、解码失败或参数异常时返回原字节。</summary>
 
         /// <summary>以人脸为中心算正方形框：边长约脸宽的 2.6 倍，且不小于画面的 45%。</summary>
         public static Rectangle FaceBox(int width, int height, double fx, double fy, double fw, double fh)
@@ -154,13 +162,27 @@ namespace BabepediaEnricher.Services
                         {
                             box = FaceBox(image.Width, image.Height, face[0], face[1], face[2], face[3]);
                             LastMode = "face";
+                            LastRuleReason = null;
                         }
+                        else
+                        {
+                            LastRuleReason = "人脸检测服务无响应（" + serviceUrl + "）";
+                        }
+                    }
+                    else
+                    {
+                        LastRuleReason = "人脸检测服务未启用";
                     }
 
                     if (box.Width <= 0)
                     {
                         box = Box(image.Width, image.Height, zoom, top);
                         LastMode = "rule";
+                        RuleCount++;
+                    }
+                    else
+                    {
+                        FaceCount++;
                     }
                     if (box.Width <= 0) return source;
 
