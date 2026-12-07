@@ -232,10 +232,14 @@ namespace BabepediaEnricher
                             }
 
                             var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
                             var err = enricher.ApplyPhotoAsync(person, idx, CancellationToken.None).GetAwaiter().GetResult();
+                            sw.Stop();
                             if (err != null && _log != null)
                             {
-                                _log.Warn(string.Format("头像换图失败: {0} 第 {1} 张: {2}", nm, idx, err));
+                                // 带上耗时：28 秒左右多半是代理在解 Cloudflare 挑战，与「这张图不存在」区分开
+                                _log.Warn(string.Format("头像换图失败: {0} 第 {1} 张（耗时 {2:F1} 秒）: {3}",
+                                    nm, idx, sw.Elapsed.TotalSeconds, err));
                             }
                             Write(ctx, 200, "application/json; charset=utf-8",
                                 err == null
@@ -322,7 +326,7 @@ namespace BabepediaEnricher
         }
 
         /// <summary>页面版本读不出来时的兜底目标版本。</summary>
-        private const int FallbackPageVersion = 35;
+        private const int FallbackPageVersion = 37;
 
         /// <summary>从页面文本里读 babepediaPageVersion=N；读不到当 0，比任何目标版本都旧。</summary>
         private static int PageVersionOf(string html)
@@ -662,8 +666,9 @@ namespace BabepediaEnricher
 
             if (bytes == null || bytes.Length == 0)
             {
-                // 本地没有：按 slug 排进后台预热队列，本次直接 404，页面不会卡住
-                ThumbWarmer.Enqueue(name, slug, i);
+                // 本地没有：按 slug 插队预热（页面正在看这张，几秒内就补上），本次先 404，
+                // 页面会把裂图换成占位块并在几秒后自己重试，不会卡住也不会一直裂着
+                ThumbWarmer.Enqueue(name, slug, i, true);
                 Write(ctx, 404, "text/plain; charset=utf-8", "no image");
                 return;
             }

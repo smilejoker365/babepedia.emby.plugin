@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<!-- babepediaPageVersion=35 -->
+<!-- babepediaPageVersion=37 -->
 <!-- babepediaNativeAvatar 标记：告诉插件这是自带页面，别再注入旧的缩略图脚本 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -489,6 +489,7 @@ function clearAutofillCache() {
 }
 
 // ---- 演员头像预览：一行一个，点头像在 4 张里切换并写回 Emby ----
+const AVA_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 let actors = [];
 let actorsLoaded = false;
 let actorsLoading = false;
@@ -545,17 +546,27 @@ function renderActors() {
     img.dataset.i = String(a.index || 1);
     img.src = avaThumbUrl(a, a.index || 1);
 
+    // 缓存还没补上的图会 404：换成透明占位块（不显示裂图图标），几秒后自己重试
     img.onerror = () => {
-      img.style.opacity = '.25';
       const tries = parseInt(img.dataset.tries || '0', 10);
-      if (tries >= 4) return;
+      if (tries >= 4) { img.style.opacity = '.3'; return; }
       img.dataset.tries = String(tries + 1);
+      const wait = [3000, 6000, 12000, 20000][tries];
+      img.style.opacity = '.35';
+      img.src = AVA_PLACEHOLDER;
+      st.textContent = '图还在补，' + Math.round(wait / 1000) + ' 秒后重试';
       setTimeout(() => {
         img.style.opacity = '';
+        st.textContent = '';
         img.src = avaThumbUrl(a, parseInt(img.dataset.i, 10)) + '&r=' + Date.now();
-      }, 20000 * (tries + 1));
+      }, wait);
     };
-    img.onload = () => { img.style.opacity = ''; };
+    img.onload = () => {
+      if (img.src.indexOf('data:') === 0) return;   // 占位图自己加载完，别当成功
+      img.dataset.tries = '0';
+      img.style.opacity = '';
+      if (st.textContent.indexOf('还在补') >= 0) st.textContent = '';
+    };
     img.onclick = () => switchPhoto(a, img, st);
 
     row.appendChild(nm);

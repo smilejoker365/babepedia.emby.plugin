@@ -14,6 +14,9 @@ namespace BabepediaEnricher.Services
     public static class ThumbWarmer
     {
         private static readonly ConcurrentQueue<string> Queue = new ConcurrentQueue<string>();
+
+        // 页面正在看的那些图（缩略图 404 的那张）插队先补，打开页面几秒内就能看到
+        private static readonly ConcurrentQueue<string> Priority = new ConcurrentQueue<string>();
         private static readonly HashSet<string> Pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly object Gate = new object();
         private static int _running;
@@ -33,7 +36,7 @@ namespace BabepediaEnricher.Services
         }
 
         /// <summary>排队抓一张头像；重复的忽略，队列有上限，避免一次灌进来几百个。</summary>
-        public static void Enqueue(string name, string picName = null, int index = 1)
+        public static void Enqueue(string name, string picName = null, int index = 1, bool first = false)
         {
             if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(picName)) return;
             if (index < 1) index = 1;
@@ -48,7 +51,9 @@ namespace BabepediaEnricher.Services
                 if (!Pending.Add(key)) return;
             }
 
-            Queue.Enqueue(key + "\u0001" + (picName ?? string.Empty) + "\u0001" + (name ?? string.Empty) + "\u0001" + index);
+            var job = key + "\u0001" + (picName ?? string.Empty) + "\u0001" + (name ?? string.Empty) + "\u0001" + index;
+            if (first) Priority.Enqueue(job);
+            else Queue.Enqueue(job);
             EnsureWorker();
         }
 
@@ -121,10 +126,10 @@ namespace BabepediaEnricher.Services
                     while (true)
                     {
                         string job;
-                        if (!Queue.TryDequeue(out job))
+                        if (!Priority.TryDequeue(out job) && !Queue.TryDequeue(out job))
                         {
                             await Task.Delay(1500).ConfigureAwait(false);
-                            if (Queue.IsEmpty)
+                            if (Queue.IsEmpty && Priority.IsEmpty)
                             {
                                 break;
                             }
@@ -163,8 +168,8 @@ namespace BabepediaEnricher.Services
                             lock (Gate) { Pending.Remove(key); }
                         }
 
-                        // 慢慢来，别把 babepedia 惹毛
-                        await Task.Delay(700).ConfigureAwait(false);
+                        // 插队的（页面正在看的）立刻接着补，普通队列慢慢来，别把 babepedia 惹毛
+                        if (Priority.IsEmpty) await Task.Delay(700).ConfigureAwait(false);
                     }
                 }
                 catch (Exception)
@@ -173,7 +178,7 @@ namespace BabepediaEnricher.Services
                 finally
                 {
                     Interlocked.Exchange(ref _running, 0);
-                    if (!Queue.IsEmpty) EnsureWorker();
+                    if (!Queue.IsEmpty || !Priority.IsEmpty) EnsureWorker();
                 }
             });
         }

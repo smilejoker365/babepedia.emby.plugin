@@ -759,6 +759,8 @@ namespace BabepediaEnricher.Services
             }
 
             // 先看缓存，没有再联网
+            BabepediaClient.LastStatus = 0;
+            BabepediaClient.LastError = string.Empty;
             byte[] bytes = null;
             if (!string.IsNullOrWhiteSpace(slug)) bytes = ShotCache.TryGetCachedPic(slug, index);
             if (bytes == null) bytes = ShotCache.TryGetCached(person.Name, index);
@@ -789,7 +791,13 @@ namespace BabepediaEnricher.Services
             if (bytes == null || bytes.Length < 1024)
             {
                 var why = BabepediaClient.LastError;
-                if (string.IsNullOrWhiteSpace(why)) why = "babepedia 上可能没有这张";
+                if (string.IsNullOrWhiteSpace(why))
+                {
+                    why = BabepediaClient.LastStatus > 0
+                        ? "HTTP " + BabepediaClient.LastStatus
+                        : "没有取到内容（超时、代理不通，或 babepedia 上没有这张）";
+                }
+                if (_log != null) _log.Warn(string.Format("取图失败 {0} 第 {1} 张（页面 {2}）: {3}", person.Name, index, slug ?? "未指定", why));
                 return "第 " + index + " 张取不到：" + why;
             }
 

@@ -306,10 +306,10 @@ namespace BabepediaEnricher.Services
         }
 
         /// <summary>最近一次请求的 HTTP 状态码（0 表示没发出去），给后台页面显示真正的原因。</summary>
-        public static int LastStatus { get; private set; }
+        public static int LastStatus { get; set; }
 
         /// <summary>最近一次失败原因，后台页面直接显示这句话。</summary>
-        public static string LastError { get; private set; } = string.Empty;
+        public static string LastError { get; set; }
 
         private static readonly object ThrottleSync = new object();
 
@@ -509,17 +509,35 @@ namespace BabepediaEnricher.Services
             {
                 using (var resp = await (IsLocalUrl(url) ? LocalHttp : Http).GetAsync(url, ct).ConfigureAwait(false))
                 {
-                    if (!resp.IsSuccessStatusCode) return null;
+                    var code = (int)resp.StatusCode;
+                    LastStatus = code;
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        LastError = code == 403 || code == 429
+                            ? "HTTP " + code + "：babepedia 的 Cloudflare 拒绝了这个请求" + (code == 403 ? "（服务器 IP 可能已被封）" : "（请求太频繁）")
+                            : "HTTP " + code + (code == 404 ? "：这张图不存在" : string.Empty);
+                        return null;
+                    }
+
+                    LastError = string.Empty;
                     var data = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                    return data != null && data.Length > 2048 ? data : null;
+                    if (data == null || data.Length <= 2048)
+                    {
+                        LastError = "返回的不是图片（" + (data == null ? 0 : data.Length) + " 字节）";
+                        return null;
+                    }
+
+                    return data;
                 }
             }
             catch (OperationCanceledException)
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                LastStatus = 0;
+                LastError = "取图请求没完成（超时或代理不通）: " + e.Message;
                 return null;
             }
         }
