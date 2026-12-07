@@ -275,6 +275,21 @@ namespace BabepediaEnricher.Services
         private async Task<bool> UploadImageAsync(Person person, byte[] bytes, PluginConfiguration cfg, CancellationToken ct, int index = 0)
         {
             if (string.IsNullOrWhiteSpace(cfg.EmbyApiKey)) return false;
+
+            // 先裁成正方形头像（关闭或失败时原样返回，绝不丢头像）
+            var before = SquareCrop.AppliedCount;
+            bytes = SquareCrop.Apply(bytes, cfg);
+            if (bytes == null || bytes.Length == 0) return false;
+            if (SquareCrop.AppliedCount > before && SquareCrop.AppliedCount == 1 && _log != null)
+            {
+                _log.Info("方形头像裁剪已生效: {0}", person.Name);
+            }
+            if (SquareCrop.LastError != null && _log != null)
+            {
+                _log.Warn("头像裁剪失败，已保留原图: " + SquareCrop.LastError);
+                SquareCrop.LastError = null;
+            }
+
             var baseUrl = string.IsNullOrWhiteSpace(cfg.EmbyBaseUrl) ? "http://127.0.0.1:8096" : cfg.EmbyBaseUrl.TrimEnd('/');
             var url = baseUrl + "/Items/" + person.InternalId + "/Images/Primary?api_key=" + Uri.EscapeDataString(cfg.EmbyApiKey)
                       + (index > 0 ? "&Index=" + index : string.Empty);
@@ -400,6 +415,96 @@ namespace BabepediaEnricher.Services
             {
                 // 报告写不了不影响结果
             }
+        }
+
+        /// <summary>
+        /// 把库里已经有 babepedia 资料页的演员头像，按当前裁剪设置重写一遍。
+        /// 只重下「已知那一页」的头像，不重新识别演员、不动简介，用来把老的竖版头像换成方形。
+        /// </summary>
+        public async Task<string> RecropAllAsync(bool dryRun, int limit, CancellationToken ct)
+        {
+            var cfg = Settings.Load();
+            if (!cfg.SquareAvatar)
+            {
+                return "裁剪已关闭：请先在插件设置里打开「裁成方形头像」。";
+            }
+
+            var items = _library.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = new[] { "Person" },
+                Recursive = true,
+            });
+
+            int scanned = 0, done = 0, ok = 0, failed = 0, noImage = 0;
+            if (items == null) items = new BaseItem[0];
+            foreach (var item in items)
+            {
+                if (ct.IsCancellationRequested) break;
+
+                var person = item as Person;
+                if (person == null) continue;
+                scanned++;
+
+                string slug;
+                if (person.ProviderIds == null
+                    || !person.ProviderIds.TryGetValue("Babepedia", out slug)
+                    || string.IsNullOrWhiteSpace(slug))
+                {
+                    continue;
+                }
+
+                if (limit > 0 && done >= limit) break;
+                done++;
+
+                try
+                {
+                    var profile = await BabepediaClient.FetchSlugAsync(slug, ct).ConfigureAwait(false);
+                    var bytes = profile == null ? null : await BabepediaClient.FetchPortraitAsync(profile, ct).ConfigureAwait(false);
+                    if (bytes == null || bytes.Length < 1024)
+                    {
+                        noImage++;
+                        continue;
+                    }
+
+                    if (dryRun)
+                    {
+                        ok++;
+                        if (_log != null) _log.Info("[dryRun] 重裁头像: {0}", person.Name);
+                    }
+                    else if (await UploadImageAsync(person, bytes, cfg, ct).ConfigureAwait(false))
+                    {
+                        ok++;
+                    }
+                    else
+                    {
+                        failed++;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception e)
+                {
+                    failed++;
+                    if (_log != null) _log.Warn("重裁头像失败 {0}: {1}", person.Name, e.Message);
+                }
+
+                try
+                {
+                    // 慢慢来，别把 babepedia 惹毛
+                    await Task.Delay(300, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+
+            var msg = string.Format("重裁头像{0}：扫描 {1}，处理 {2}，成功 {3}，无图 {4}，失败 {5}",
+                dryRun ? "（dryRun，未写入）" : string.Empty, scanned, done, ok, noImage, failed);
+            if (_log != null) _log.Info(msg);
+            return msg;
         }
 
         public async Task<RunStats> RunAsync(long? onlyMovieId, IProgress<double> progress, CancellationToken ct, int? maxOverride = null, bool mappedOnly = false)

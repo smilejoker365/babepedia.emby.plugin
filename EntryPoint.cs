@@ -45,6 +45,7 @@ namespace BabepediaEnricher
             AdminPage.Start(_library, _providers, _dirs, _repo, _logs, _gate);
             StartSweeper();
             _log.Info("BabepediaEnricher 已启动，监听新入库影片");
+            _log.Info("方形头像裁剪自检: {0}", Services.SquareCrop.SelfTest());
         }
 
         private void StartSweeper()

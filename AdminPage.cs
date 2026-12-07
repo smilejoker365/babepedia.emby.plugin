@@ -153,6 +153,10 @@ namespace BabepediaEnricher
                         Write(ctx, 200, "application/json; charset=utf-8", Refetch(req.QueryString["name"]));
                         return;
 
+                    case "/api/recrop":
+                        Write(ctx, 200, "application/json; charset=utf-8", Recrop(req.QueryString["dry"], req.QueryString["limit"]));
+                        return;
+
                     case "/api/dupes":
                         Write(ctx, 200, "application/json; charset=utf-8", BuildDupesJson());
                         return;
@@ -291,6 +295,44 @@ namespace BabepediaEnricher
             var n = Duplicates.AutoMerge(_library, _repo, libId, _log, 10);
             EnsureMissing(true);
             return "{\"ok\":true,\"merged\":" + n + "}";
+        }
+
+        private static int _recropRunning;
+
+        /// <summary>
+        /// 把库里已有 babepedia 资料页的演员头像按当前裁剪设置重写一遍。
+        /// 后台异步跑，接口立刻返回；进度看日志。dry=1 时只统计不写入。
+        /// </summary>
+        private static string Recrop(string dry, string limit)
+        {
+            if (Interlocked.CompareExchange(ref _recropRunning, 1, 0) == 1)
+            {
+                return "{\"ok\":false,\"error\":\"已经有一次重裁在跑，等它结束再来\"}";
+            }
+
+            var dryRun = string.Equals(dry, "1", StringComparison.Ordinal);
+            int max;
+            if (!int.TryParse(limit, out max)) max = 0;
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
+                    var result = await enricher.RecropAllAsync(dryRun, max, CancellationToken.None).ConfigureAwait(false);
+                    if (_log != null) _log.Info(result);
+                }
+                catch (Exception e)
+                {
+                    if (_log != null) _log.Warn("重裁头像任务失败: " + e.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _recropRunning, 0);
+                }
+            });
+
+            return "{\"ok\":true,\"started\":true,\"dryRun\":" + (dryRun ? "true" : "false") + "}";
         }
 
         private static string Refetch(string name)

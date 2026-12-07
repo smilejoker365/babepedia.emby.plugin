@@ -91,6 +91,22 @@ namespace BabepediaEnricher
         [Description("单次自动运行最多处理多少个演员，0 = 不限。")]
         public int MaxPerRun { get; set; } = 0;
 
+        [DisplayName("裁成方形头像")]
+        [Description("把 babepedia 的竖版照片裁成正方形再当头像，脸更大更居中。关闭则按原图写。")]
+        public bool SquareAvatar { get; set; } = true;
+
+        [DisplayName("裁剪缩放")]
+        [Description("0.5–1.0。1.0 = 取满画面宽度；越小越放大脸部（0.78 为实测默认值）。")]
+        public double AvatarCropZoom { get; set; } = 0.78;
+
+        [DisplayName("裁剪顶部留白")]
+        [Description("0–0.4。从画面顶部往下让出多少比例再开始裁，避免切到头发（0.02 为实测默认值）。")]
+        public double AvatarCropTopMargin { get; set; } = 0.02;
+
+        [DisplayName("头像输出边长")]
+        [Description("裁好后缩放到这个像素边长，128–1024，默认 512。")]
+        public int AvatarCropSize { get; set; } = 512;
+
         [DisplayName("只匹配不写入")]
         [Description("开启后只打印会怎么改，不真正写头像和简介，用来先看效果。")]
         public bool DryRun { get; set; } = false;

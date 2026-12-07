@@ -98,6 +98,10 @@ namespace BabepediaEnricher
             // Emby 服务端自己下载时，把对外域名换成本机地址，避免走公网/绕行一圈
             var local = Localize(url);
             var bytes = await BabepediaClient.FetchImageAsync(local, cancellationToken).ConfigureAwait(false);
+
+            // 用户在「远程图片」里挑中的那一张，落盘前也按同一套规则裁成方形
+            bytes = SquareCrop.Apply(bytes, Settings.Load());
+
             var stream = new MemoryStream(bytes ?? new byte[0]);
             return new HttpResponseInfo
             {

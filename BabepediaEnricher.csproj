@@ -6,17 +6,25 @@
     <RootNamespace>BabepediaEnricher</RootNamespace>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
-    <AssemblyVersion>1.0.0.46</AssemblyVersion>
-    <FileVersion>1.0.0.46</FileVersion>
+    <AssemblyVersion>1.0.0.47</AssemblyVersion>
+    <FileVersion>1.0.0.47</FileVersion>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="MediaBrowser.Server.Core" Version="4.10.0.24-beta2" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="2.1.13" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\logo.png" />
   </ItemGroup>
+
+  <!-- 把实际参与编译的 ImageSharp 程序集原样嵌进插件 DLL：单文件发布，插件目录里只放一个 dll 就够 -->
+  <Target Name="EmbedImageSharp" BeforeTargets="BeforeBuild" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename','SixLabors.ImageSharp'))" LogicalName="BabepediaEnricher.SixLabors.ImageSharp.dll" />
+    </ItemGroup>
+  </Target>
 
 </Project>
