@@ -1,0 +1,11 @@
+services:
+  babepedia-face:
+    build: .
+    image: babepedia-face:1
+    container_name: babepedia-face
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8790:8790"     # 只绑本机，不对外
+    environment:
+      FACE_PORT: "8790"
+      FACE_SCORE: "0.6"
