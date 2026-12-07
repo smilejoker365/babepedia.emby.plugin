@@ -456,9 +456,26 @@ namespace BabepediaEnricher.Services
                 var url = Base + "/pics/" + Uri.EscapeDataString(p.Name.Trim()) + suffix + ".jpg";
                 using (var resp = await Http.GetAsync(url, ct).ConfigureAwait(false))
                 {
-                    if (!resp.IsSuccessStatusCode) return null;
+                    var code = (int)resp.StatusCode;
+                    LastStatus = code;
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        // 让调用方能把原因写进日志/页面：403 是被 Cloudflare 拒，404 是这张图不存在
+                        LastError = code == 403 || code == 429
+                            ? "HTTP " + code + "：babepedia 的 Cloudflare 拒绝了这个请求" + (code == 403 ? "（服务器 IP 可能已被封）" : "（请求太频繁）")
+                            : "HTTP " + code + (code == 404 ? "：这张图不存在" : string.Empty);
+                        return null;
+                    }
+
+                    LastError = string.Empty;
                     var data = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                    return data != null && data.Length > 2048 ? data : null;
+                    if (data == null || data.Length <= 2048)
+                    {
+                        LastError = "这张图太小或不是图片（" + (data == null ? 0 : data.Length) + " 字节）";
+                        return null;
+                    }
+
+                    return data;
                 }
             }
             catch (Exception)

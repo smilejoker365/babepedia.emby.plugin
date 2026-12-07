@@ -6,8 +6,8 @@
     <RootNamespace>BabepediaEnricher</RootNamespace>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
-    <AssemblyVersion>1.0.0.98</AssemblyVersion>
-    <FileVersion>1.0.0.98</FileVersion>
+    <AssemblyVersion>1.0.0.99</AssemblyVersion>
+    <FileVersion>1.0.0.99</FileVersion>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 

@@ -786,7 +786,12 @@ namespace BabepediaEnricher.Services
                 }
             }
 
-            if (bytes == null || bytes.Length < 1024) return "第 " + index + " 张取不到（babepedia 上可能没有这张）";
+            if (bytes == null || bytes.Length < 1024)
+            {
+                var why = BabepediaClient.LastError;
+                if (string.IsNullOrWhiteSpace(why)) why = "babepedia 上可能没有这张";
+                return "第 " + index + " 张取不到：" + why;
+            }
 
             if (!await UploadImageAsync(person, bytes, cfg, ct).ConfigureAwait(false)) return "写回 Emby 失败";
 

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<!-- babepediaPageVersion=34 -->
+<!-- babepediaPageVersion=35 -->
 <!-- babepediaNativeAvatar 标记：告诉插件这是自带页面，别再注入旧的缩略图脚本 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -570,19 +570,26 @@ async function switchPhoto(a, img, st) {
   const next = (cur % 4) + 1;
   img.dataset.i = String(next);
   img.src = avaThumbUrl(a, next) + '&r=' + Date.now();
+  st.style.color = '';
   st.textContent = '切换到第 ' + next + ' 张…';
 
   try {
     const r = await api('/api/photo?name=' + encodeURIComponent(a.name) + '&i=' + next);
     if (r.ok) {
+      st.style.color = '';
       st.textContent = '已用第 ' + next + ' 张';
       a.index = next;
       img.src = avaThumbUrl(a, next) + '&r=' + Date.now();
     } else {
+      // 失败要看得出来：这一行变红，顶上也有提示（再点一次会试下一张）
+      st.style.color = '#f28b82';
       st.textContent = r.error || '失败';
+      tip('「' + a.name + '」换第 ' + next + ' 张失败：' + (r.error || '未知原因'), true);
     }
   } catch (e) {
+    st.style.color = '#f28b82';
     st.textContent = '请求失败';
+    tip('「' + a.name + '」换图请求失败：' + (e.message || ''), true);
   }
 }
 

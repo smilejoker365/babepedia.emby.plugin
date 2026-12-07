@@ -233,6 +233,10 @@ namespace BabepediaEnricher
 
                             var enricher = new Enricher(_library, _providers, _dirs, _logs, _repo);
                             var err = enricher.ApplyPhotoAsync(person, idx, CancellationToken.None).GetAwaiter().GetResult();
+                            if (err != null && _log != null)
+                            {
+                                _log.Warn(string.Format("头像换图失败: {0} 第 {1} 张: {2}", nm, idx, err));
+                            }
                             Write(ctx, 200, "application/json; charset=utf-8",
                                 err == null
                                     ? "{\"ok\":true,\"index\":" + idx + "}"
@@ -318,7 +322,7 @@ namespace BabepediaEnricher
         }
 
         /// <summary>页面版本读不出来时的兜底目标版本。</summary>
-        private const int FallbackPageVersion = 34;
+        private const int FallbackPageVersion = 35;
 
         /// <summary>从页面文本里读 babepediaPageVersion=N；读不到当 0，比任何目标版本都旧。</summary>
         private static int PageVersionOf(string html)
