@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -87,8 +87,7 @@ namespace BabepediaEnricher
                         if (cfg != null && cfg.AutoMergeDupes && (DateTime.UtcNow - _lastAutoMerge).TotalMinutes >= 10)
                         {
                             _lastAutoMerge = DateTime.UtcNow;
-                            long libId = 0;
-                            long.TryParse(Settings.Load().LibraryId, out libId);
+                            var libId = Scope.Resolve(_library, _log);
                             if (libId > 0 && await _gate.WaitAsync(TimeSpan.FromMinutes(10)).ConfigureAwait(false))
                             {
                                 try
@@ -207,11 +206,8 @@ namespace BabepediaEnricher
             var cfg = Settings.Load();
             if (cfg == null || !cfg.AutoOnNewItems) return;
 
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId)) return;
-            var lib = _library.GetItemById(libId);
-            if (lib == null) return;
-
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0) return;
             if (!IsInLibrary(movie, libId)) return;
 
             var id = movie.InternalId;
@@ -254,10 +250,8 @@ namespace BabepediaEnricher
                 var added = e.Item as Movie;
                 if (added == null) return;
 
-                long libId;
-                if (!long.TryParse(cfg.LibraryId, out libId)) return;
-                var lib = _library.GetItemById(libId);
-                if (lib == null) return;
+                var libId = Scope.Resolve(_library, _log);
+                if (libId <= 0) return;
                 if (!IsInLibrary(added, libId)) return;
 
                 var id = e.Item.InternalId;

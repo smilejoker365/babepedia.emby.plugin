@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -28,7 +28,13 @@ namespace BabepediaEnricher.Services
         /// 低于这个分数就当作没检测到、回退固定规则。原尺寸上的假框分数普遍只有 0.6–0.75，
         /// 正常命中的真脸在 0.9 以上，所以 0.85 不会误伤。
         /// </summary>
-        public const double MinScore = 0.85;
+        public const double MinScore = 0.72;
+
+        /// <summary>
+        /// 老服务（不返回五官点）没有几何自检，假框分数 0.6–0.75，门槛仍是 0.85；
+        /// 新服务会丢掉五官关系不对的框，门槛降到 0.72 少误杀真脸。
+        /// </summary>
+        public const double MinScoreLegacy = 0.85;
 
         /// <summary>最近一次没拿到人脸的原因，写日志用（分数过低 / 服务无响应 / 图片解不开）。</summary>
         public static string LastReason;
@@ -77,8 +83,31 @@ namespace BabepediaEnricher.Services
             return found;
         }
 
+        /// <summary>一次检测的结果：脸框 + 5 个五官点（都在原图坐标里）。</summary>
+        public sealed class FaceHit
+        {
+            public double X, Y, W, H, Score;
+            public int ImageWidth, ImageHeight;
+
+            /// <summary>10 个数：右眼、左眼、鼻尖、右嘴角、左嘴角，按 x,y 成对；没有五官点时是 null。</summary>
+            public double[] Landmarks;
+
+            public bool HasLandmarks
+            {
+                get { return Landmarks != null && Landmarks.Length >= 10; }
+            }
+        }
+
         /// <summary>检测最大那张脸；返回 (x, y, w, h)（原图坐标）或 null。</summary>
+        /// <summary>只取脸框的老接口，内部走 DetectEx。</summary>
         public static double[] Detect(byte[] image, string serviceUrl)
+        {
+            var hit = DetectEx(image, serviceUrl);
+            return hit == null ? null : new[] { hit.X, hit.Y, hit.W, hit.H, hit.Score };
+        }
+
+        /// <summary>检测最大那张脸（含五官点）；失败返回 null，原因写在 LastReason。</summary>
+        public static FaceHit DetectEx(byte[] image, string serviceUrl)
         {
             LastReason = null;
             if (image == null || image.Length == 0 || string.IsNullOrWhiteSpace(serviceUrl)) return null;
@@ -129,12 +158,16 @@ namespace BabepediaEnricher.Services
                             return null;
                         }
 
+                        var kpsRaw = Numbers(json, "landmarks");
+                        var hasKps = kpsRaw != null && kpsRaw.Length >= 10;
+                        var floor = hasKps ? MinScore : MinScoreLegacy;
+
                         var score = Num(json, "score");
-                        if (!double.IsNaN(score) && score < MinScore)
+                        if (!double.IsNaN(score) && score < floor)
                         {
                             // 分数太低多半是把手/手臂当成脸了，宁可回退固定规则，至少保住头
                             System.Threading.Interlocked.Increment(ref LowScoreCount);
-                            LastReason = string.Format("人脸检测分数过低（{0:F2} < {1:F2}）", score, MinScore);
+                            LastReason = string.Format("人脸检测分数过低（{0:F2} < {1:F2}）", score, floor);
                             return null;
                         }
 
@@ -144,7 +177,25 @@ namespace BabepediaEnricher.Services
                         var sx = dw > 0 ? origW / dw : (double)origW / Math.Max(1, sendW);
                         var sy = dh > 0 ? origH / dh : (double)origH / Math.Max(1, sendH);
 
-                        return new[] { x * sx, y * sy, w * sx, h * sy };
+                        var hit = new FaceHit
+                        {
+                            X = x * sx, Y = y * sy, W = w * sx, H = h * sy,
+                            Score = double.IsNaN(score) ? 1.0 : score,
+                            ImageWidth = origW, ImageHeight = origH
+                        };
+
+                        if (hasKps)
+                        {
+                            var mapped = new double[10];
+                            for (var i = 0; i < 5; i++)
+                            {
+                                mapped[i * 2] = kpsRaw[i * 2] * sx;
+                                mapped[i * 2 + 1] = kpsRaw[i * 2 + 1] * sy;
+                            }
+                            hit.Landmarks = mapped;
+                        }
+
+                        return hit;
                     }
                 }
             }
@@ -192,6 +243,36 @@ namespace BabepediaEnricher.Services
             catch (Exception)
             {
                 return false;
+            }
+        }
+
+        /// <summary>读 JSON 里一个数字数组，例如 "landmarks":[1.0,2.0,...]；读不到返回 null。</summary>
+        private static double[] Numbers(string json, string key)
+        {
+            try
+            {
+                var at = json.IndexOf("\"" + key + "\"", StringComparison.Ordinal);
+                if (at < 0) return null;
+                var open = json.IndexOf('[', at);
+                if (open < 0) return null;
+                var close = json.IndexOf(']', open);
+                if (close < 0) return null;
+                var body = json.Substring(open + 1, close - open - 1);
+                if (body.Trim().Length == 0) return null;
+                var parts = body.Split(',');
+                var list = new System.Collections.Generic.List<double>(parts.Length);
+                foreach (var p in parts)
+                {
+                    double v;
+                    if (!double.TryParse(p.Trim(), System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out v)) return null;
+                    list.Add(v);
+                }
+                return list.ToArray();
+            }
+            catch (Exception)
+            {
+                return null;
             }
         }
 

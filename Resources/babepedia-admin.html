@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<!-- babepediaPageVersion=38 -->
+<!-- babepediaPageVersion=39 -->
 <!-- babepediaNativeAvatar 标记：告诉插件这是自带页面，别再注入旧的缩略图脚本 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -31,6 +31,12 @@
   .st.bad { color:#f28b82; }
   .cnt { color:#8b8d92; font-size:12px; font-weight:400; }
   #filter { margin:4px 0 8px; }
+  .scope { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0 2px; font-size:13px; color:#96979c; }
+  .scope select { background:#17181b; border:1px solid #2b2d31; color:#eee; border-radius:8px;
+                  padding:7px 10px; font-size:14px; max-width:62vw; }
+  .scope select:focus { outline:none; border-color:#3d6fd1; }
+  .scope .scopeHint { font-size:12px; color:#8b8d92; }
+  .scope .scopeHint.bad { color:#f28b82; }
   .name { word-break:break-all; }
   .missing td { font-size:13px; }
   .foot { margin-top:26px; color:#6e7076; font-size:12px; line-height:1.6; }
@@ -95,6 +101,12 @@ tr.badrow td{background:rgba(242,139,130,.10)}
   <code>https://www.babepedia.com/babe/Lady_Dee</code>）。保存并应用后，插件会把演员改成官网名字；
   如果这个媒体库里已经有同名演员，会把影片合并到已有条目上，不产生重复。
 </p>
+
+<div class="scope">
+  <span>处理范围</span>
+  <select id="scopeSel" onchange="setScope(this.value)"></select>
+  <span id="scopeHint" class="scopeHint"></span>
+</div>
 
 <div class="bar">
   <button onclick="addRow()">＋ 添加一行</button>
@@ -1430,6 +1442,55 @@ async function save(apply) {
   }
 }
 
+async function loadScope() {
+  const sel = document.getElementById('scopeSel');
+  const hint = document.getElementById('scopeHint');
+  if (!sel) return;
+  try {
+    const r = await api('/api/scope');
+    sel.innerHTML = '';
+    const list = r.list || [];
+    if (!list.length) {
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '没有可用的媒体库';
+      sel.appendChild(o);
+      sel.disabled = true;
+      hint.className = 'scopeHint bad';
+      hint.textContent = 'Emby 里还没有媒体库';
+      return;
+    }
+    list.forEach(l => {
+      const o = document.createElement('option');
+      o.value = String(l.id);
+      o.textContent = l.name;
+      sel.appendChild(o);
+    });
+    sel.value = String(r.current || '');
+    hint.className = 'scopeHint';
+    hint.textContent = r.auto ? '自动识别，可改' : '';
+  } catch (e) {
+    hint.className = 'scopeHint bad';
+    hint.textContent = '读取失败：' + e.message;
+  }
+}
+
+async function setScope(id) {
+  if (!id) return;
+  const hint = document.getElementById('scopeHint');
+  try {
+    const r = await api('/api/scope?id=' + encodeURIComponent(id), { method: 'POST', body: '{}' });
+    hint.className = 'scopeHint';
+    hint.textContent = '已切换';
+    await load();
+    tip('处理范围已切换为「' + (r.name || '') + '」');
+  } catch (e) {
+    hint.className = 'scopeHint bad';
+    hint.textContent = '切换失败：' + e.message;
+    tip('切换范围失败：' + e.message, true);
+  }
+}
+
 async function loadMissingOnce() {
   try {
     const s = await api('/api/state');
@@ -1456,6 +1517,7 @@ async function load() {
     loadDupes();
     if (!window.__dupeTimer) window.__dupeTimer = setInterval(loadDupes, 120000);
     if (!state.missingReady) setTimeout(loadMissingOnce, 4000);
+    loadScope();
     tip('');
   } catch (e) {
     tip('读取失败：' + e.message + '（令牌是否正确？）', true);

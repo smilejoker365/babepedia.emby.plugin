@@ -9,3 +9,5 @@ services:
     environment:
       FACE_PORT: "8790"
       FACE_SCORE: "0.6"
+    # 兜底限一下：重裁时最多吃掉两个核，不影响 Emby 播放/转码
+    cpus: 2.0

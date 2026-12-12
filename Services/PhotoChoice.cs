@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -34,6 +34,13 @@ namespace BabepediaEnricher.Services
             }
 
             return map;
+        }
+
+        /// <summary>用户手动选过没有（没选过才允许自动挑图）。</summary>
+        public static bool Has(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            return Load().ContainsKey(name.Trim());
         }
 
         public static int Get(string name)

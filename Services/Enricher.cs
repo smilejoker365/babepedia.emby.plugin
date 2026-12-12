@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -167,8 +167,7 @@ namespace BabepediaEnricher.Services
             if (!force && Recent.TryGetValue(id, out var at) && (DateTime.UtcNow - at).TotalMinutes < 30) return "cooldown";
             Recent[id] = DateTime.UtcNow;
 
-            long libId = 0;
-            long.TryParse(cfg.LibraryId, out libId);
+            var libId = Scope.Resolve(_library, _log);
 
             try
             {
@@ -202,7 +201,14 @@ namespace BabepediaEnricher.Services
                 // 先写图（写图接口自己会更新一次条目），再统一写简介并盖章刷新时间
                 // 没补过的演员一律换成 babepedia 第一张，不用 TPDB 的图
                 {
-                    var bytes = await BabepediaClient.FetchPortraitAsync(profile, ct).ConfigureAwait(false);
+                    var pickIndex = PickBestPhotoIndex(person.Name, cfg);
+                    var bytes = pickIndex > 1
+                        ? await BabepediaClient.FetchShotAsync(profile, pickIndex, ct).ConfigureAwait(false)
+                        : await BabepediaClient.FetchPortraitAsync(profile, ct).ConfigureAwait(false);
+                    if (bytes == null && pickIndex > 1)
+                    {
+                        bytes = await BabepediaClient.FetchPortraitAsync(profile, ct).ConfigureAwait(false);
+                    }
                     if (bytes != null && bytes.Length > 1024)
                     {
                         if (await UploadImageAsync(person, bytes, cfg, ct).ConfigureAwait(false))
@@ -275,6 +281,50 @@ namespace BabepediaEnricher.Services
             catch (Exception)
             {
             }
+        }
+
+        /// <summary>
+        /// 挑选用 babepedia 的第几张照片：
+        /// 手动点过的那张最优先；否则在已缓存的几张里按「检测分数 × 脸占比」挑最正的一张；
+        /// 没缓存、没开自动挑图或没有检测服务时，还是第 1 张。
+        /// </summary>
+        private int PickBestPhotoIndex(string name, PluginConfiguration cfg)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return 1;
+            if (PhotoChoice.Has(name)) return PhotoChoice.Get(name);
+            if (cfg == null || !cfg.AutoPickBestPhoto) return 1;
+
+            var url = FaceDetector.Resolve(cfg.FaceDetectorUrl);
+            if (string.IsNullOrWhiteSpace(url)) return 1;
+
+            var count = PicCount.Get(name);
+            if (count < 2) return 1;
+
+            var bestIndex = 1;
+            var bestScore = -1.0;
+            for (var i = 1; i <= Math.Min(4, count); i++)
+            {
+                var bytes = ShotCache.TryGetCached(name, i);
+                if (bytes == null) continue;
+
+                var hit = FaceDetector.DetectEx(bytes, url);
+                if (hit == null || hit.ImageWidth <= 0 || hit.ImageHeight <= 0) continue;
+
+                var frac = (hit.W * hit.H) / ((double)hit.ImageWidth * hit.ImageHeight);
+                var score = hit.Score * (0.6 + Math.Min(1.0, Math.Sqrt(Math.Max(0, frac)) * 3.0));
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestIndex = i;
+                }
+            }
+
+            if (bestScore > 0 && _log != null)
+            {
+                _log.Debug("自动挑图: {0} -> 第 {1} 张（{2:F2}）", name, bestIndex, bestScore);
+            }
+
+            return bestIndex;
         }
 
         private async Task<bool> UploadImageAsync(Person person, byte[] bytes, PluginConfiguration cfg, CancellationToken ct, int index = 0)
@@ -554,11 +604,11 @@ namespace BabepediaEnricher.Services
                 return "裁剪已关闭：请先在插件设置里打开「裁成方形头像」。";
             }
 
-            // 范围就是插件第一个配置项「媒体库 ID」里那个库，不是全库演员
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
+            // 范围就是对照表网页顶部选的那个媒体库，不是全库演员
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0)
             {
-                return "媒体库 ID 没配置（插件设置第一项），不知道要重裁哪个库的演员。";
+                return "还没定下处理范围：打开对照表网页，在顶部选一个媒体库。";
             }
 
             var lib = _library.GetItemById(libId);
@@ -594,7 +644,7 @@ namespace BabepediaEnricher.Services
                 Person person;
                 if (!byName.TryGetValue(name, out person) || person == null) continue;
 
-                var job = new RecropJob { Person = person, Index = PhotoChoice.Get(person.Name) };
+                var job = new RecropJob { Person = person, Index = PickBestPhotoIndex(person.Name, cfg) };
                 string slug;
                 if (person.ProviderIds != null
                     && person.ProviderIds.TryGetValue("Babepedia", out slug)
@@ -833,11 +883,10 @@ namespace BabepediaEnricher.Services
         {
             if (_actorsJson != null && (DateTime.UtcNow - _actorsAt).TotalSeconds < 60) return _actorsJson;
 
-            var cfg = Settings.Load();
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0)
             {
-                return "{\"ok\":false,\"error\":\"媒体库 ID 没配置\"}";
+                return "{\"ok\":false,\"error\":\"还没选处理范围：在对照表网页顶部选媒体库\"}";
             }
 
             var lib = _library.GetItemById(libId);
@@ -906,11 +955,10 @@ namespace BabepediaEnricher.Services
         {
             if (_noPageJson != null && (DateTime.UtcNow - _noPageAt).TotalSeconds < 60) return _noPageJson;
 
-            var cfg = Settings.Load();
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId) || libId <= 0)
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0)
             {
-                return "{\"ok\":false,\"error\":\"媒体库 ID 没配置\"}";
+                return "{\"ok\":false,\"error\":\"还没选处理范围：在对照表网页顶部选媒体库\"}";
             }
 
             var lib = _library.GetItemById(libId);
@@ -1005,10 +1053,10 @@ namespace BabepediaEnricher.Services
             var lowScoreStart = FaceDetector.LowScoreCount;
             _lowScoreWarned = false;
 
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId))
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0)
             {
-                _log.Warn("LibraryId 配置无效: " + cfg.LibraryId);
+                _log.Warn("没有可用的媒体库，本次不处理");
                 return stats;
             }
             var lib = _library.GetItemById(libId);

@@ -4,6 +4,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
+ENV MALLOC_ARENA_MAX=2
+
 RUN pip install --no-cache-dir opencv-python-headless==4.10.0.84 numpy==1.26.4
 
 WORKDIR /app

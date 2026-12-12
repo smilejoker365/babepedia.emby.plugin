@@ -28,6 +28,23 @@ namespace BabepediaEnricher.Services
                 var hit = ReadFile(name, index);
                 if (hit != null) return hit;
 
+                // 对照表里指定过资料页的：以官网校验名为准。括号里的内容（如「Jill Taylor (Pornstar)」）
+                // 是 babepedia 用来区分同名不同人的，用 Emby 里的名字去猜会取到另一个人的照片。
+                var mapped = MappedOfficialName(name);
+                if (!string.IsNullOrWhiteSpace(mapped) && !string.Equals(mapped, name, StringComparison.Ordinal))
+                {
+                    officialName = mapped;
+                    hit = ReadFile(mapped, index);
+                    if (hit != null) return hit;
+
+                    var mappedBytes = FetchPics(mapped, index);
+                    if (mappedBytes != null)
+                    {
+                        SaveFile(mapped, index, mappedBytes);
+                        return mappedBytes;
+                    }
+                }
+
                 // 直接按当前写法取，绝大多数名字大小写本来就对
                 var bytes = FetchPics(name, index);
                 if (bytes != null)
@@ -131,6 +148,55 @@ namespace BabepediaEnricher.Services
         }
 
         private static string NamesPath => Paths.Cache("babepedia-official-names.json");
+
+        /// <summary>
+        /// 对照表里这位演员指定的资料页 → 官网校验名（优先读本地记下的，没有就按 slug 的空格写法）。
+        /// 只用本地数据，不发请求，图路由上可以放心调用。
+        /// </summary>
+        private static string MappedOfficialName(string name)
+        {
+            try
+            {
+                var target = NameMap.Lookup(NameMap.Load(), name);
+                if (string.IsNullOrWhiteSpace(target)) return null;
+
+                var slug = BabepediaClient.ExtractSlug(target);
+                if (string.IsNullOrWhiteSpace(slug)) return null;
+
+                var names = MiniJson.FlatFile(NamesPath);
+                string known;
+                if (names.TryGetValue(slug, out known) && !string.IsNullOrWhiteSpace(known)) return known;
+                if (names.TryGetValue(name, out known) && !string.IsNullOrWhiteSpace(known)) return known;
+
+                // 资料页 slug 的空格写法就是 babepedia 的图片文件名（Jill_Taylor_(Pornstar) → Jill Taylor (Pornstar)）
+                return slug.Replace('_', ' ').Trim();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>记下「某个键 → 官网校验名」，抓图/重裁之后写一次，之后按名字取图不再猜。</summary>
+        public static void RememberOfficial(string key, string official)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(official)) return;
+            if (string.Equals(key.Trim(), official.Trim(), StringComparison.Ordinal)) return;
+
+            try
+            {
+                var names = MiniJson.FlatFile(NamesPath);
+                string exist;
+                if (names.TryGetValue(key, out exist) && string.Equals(exist, official, StringComparison.Ordinal)) return;
+
+                names[key] = official.Trim();
+                Directory.CreateDirectory(Path.GetDirectoryName(NamesPath));
+                File.WriteAllText(NamesPath, WriteJson(names));
+            }
+            catch (Exception)
+            {
+            }
+        }
 
         private static string WriteJson(System.Collections.Generic.Dictionary<string, string> map)
         {

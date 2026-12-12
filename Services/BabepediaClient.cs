@@ -147,13 +147,13 @@ namespace BabepediaEnricher.Services
                 list.Add(s);
             }
 
+            // 先按原样试：括号里的内容（例如「Jill Taylor (Pornstar)」）是 babepedia 用来区分
+            // 同名不同人的，剥掉会命中另一个人，取到别人的照片和简介，所以绝不能当候选。
+            Add(n);
+
             var noProvider = Regex.Replace(n, @"\s*-(?:tmdb|imdb|tvdb|themoviedb|tpdb)-[A-Za-z0-9]+$", string.Empty, RegexOptions.IgnoreCase);
             Add(noProvider);
 
-            var noParen = Regex.Replace(noProvider, @"\s*\([^)]*\)\s*$", string.Empty);
-            Add(noParen);
-
-            Add(n);
             return list;
         }
 

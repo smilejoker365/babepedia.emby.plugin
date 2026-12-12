@@ -4,14 +4,17 @@ Babepedia Enricher 用来「找脸在哪」的小服务，**独立部署**，不
 
 插件本身不需要它也能用：没有这个服务时按固定规则裁剪头像；有它时以人脸为中心裁，脸更大更居中。
 
-- 只做检测（脸在哪、多大），**不识别身份**，不联网，不上传任何图片
+- 只做检测（脸在哪、多大、五官在哪），**不识别身份**，不联网，不上传任何图片
+- 返回 5 个五官点（双眼、鼻尖、两个嘴角），插件用它按眼距取景，所有人头像的脸大小才统一
+- 两个尺度各检一遍（长边 1000 与 640）互相印证：只在单一尺度出现的框会被扣分，手臂/手肘那种假框基本进不来；两遍都找不到再按 3×3 分块补检小脸
 - 只监听本机回环，插件在同一台机器上通过 `http://127.0.0.1:8790` 调用
 
 ## 需要什么
 
 - Docker 20.10+ 与 docker compose v2（`docker compose` 命令）
 - 一个能构建镜像的机器（就是跑 Emby 的那台，或者任何能连到 Emby 的机器）
-- 资源占用实测：镜像约 361 MB，常驻内存约 186 MiB，CPU 基本为 0
+- 资源占用实测：镜像约 380 MB，CPU 基本为 0（只在上一次检测的一瞬间用一下）
+- 容器在 compose 里限了 `cpus: 2.0`：重裁整批时最多吃掉两个核，不影响 Emby 播放和转码
 - 不需要 GPU，CPU 就能跑到毫秒级
 
 ## 部署（三步）
@@ -26,11 +29,13 @@ docker compose up -d --build
 
 # 2. 确认服务活着
 curl -s http://127.0.0.1:8790/health      # 期望 {"ok":true}
-curl -s http://127.0.0.1:8790/version     # 期望 {"model":"yunet-2023mar","score":0.6}
+curl -s http://127.0.0.1:8790/version     # 期望 {"model":"yunet-2023mar-kps","score":0.6,"multi_scale":true}
 
 # 3. 用一张真图试一次检测（换成你任意一张 jpg/png）
 curl -s --data-binary @/path/to/photo.jpg http://127.0.0.1:8790/detect
-# 期望类似 {"found":true,"x":621.0,"y":219.0,"w":226.0,"h":338.0,"score":0.93,"image_w":1440,"image_h":1798}
+# 期望类似 {"found":true,"x":621.0,"y":219.0,"w":226.0,"h":338.0,"score":0.93,
+#            "landmarks":[690,290,782,292,738,340,700,392,780,394],
+#            "image_w":1440,"image_h":1798,"model":"yunet-2023mar-kps","passes":2,"agreed":true}
 ```
 
 `docker compose` 里已经写好：容器名 `babepedia-face`、`restart: unless-stopped`（开机自启）、

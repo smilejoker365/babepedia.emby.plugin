@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -165,6 +165,26 @@ namespace BabepediaEnricher
                     case "/api/state":
                         if (string.Equals(req.QueryString["refresh"], "1", StringComparison.Ordinal)) EnsureMissing(true);
                         Write(ctx, 200, "application/json; charset=utf-8", BuildState());
+                        return;
+
+                    case "/api/scope":
+                        if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                        {
+                            long picked;
+                            if (!long.TryParse(req.QueryString["id"], out picked) || picked <= 0)
+                            {
+                                Write(ctx, 200, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"缺少媒体库 id\"}");
+                                return;
+                            }
+
+                            Scope.Save(picked);
+                            MarkMissingStale();
+                            if (_log != null) _log.Info("处理范围切换为 {0}", Scope.Describe(_library, picked));
+                            Write(ctx, 200, "application/json; charset=utf-8", BuildScopeJson());
+                            return;
+                        }
+
+                        Write(ctx, 200, "application/json; charset=utf-8", BuildScopeJson());
                         return;
 
                     case "/api/save":
@@ -340,7 +360,7 @@ namespace BabepediaEnricher
         }
 
         /// <summary>页面版本读不出来时的兜底目标版本。</summary>
-        private const int FallbackPageVersion = 38;
+        private const int FallbackPageVersion = 39;
 
         /// <summary>从页面文本里读 babepediaPageVersion=N；读不到当 0，比任何目标版本都旧。</summary>
         private static int PageVersionOf(string html)
@@ -556,8 +576,7 @@ namespace BabepediaEnricher
 
         private static string BuildDupesJson()
         {
-            long libId = 0;
-            long.TryParse(Settings.Load().LibraryId, out libId);
+            var libId = Scope.Resolve(_library, _log);
 
             var groups = Duplicates.Find(_library, libId, _log);
             var sb = new StringBuilder();
@@ -597,8 +616,7 @@ namespace BabepediaEnricher
             slug = (slug ?? string.Empty).Trim();
             if (slug.Length == 0) return "{\"ok\":false,\"error\":\"缺少页面\"}";
 
-            long libId = 0;
-            long.TryParse(Settings.Load().LibraryId, out libId);
+            var libId = Scope.Resolve(_library, _log);
             var res = Duplicates.Merge(_library, _repo, libId, slug, _log);
             EnsureMissing(true);
 
@@ -611,8 +629,7 @@ namespace BabepediaEnricher
 
         private static string AutoMergeNow()
         {
-            long libId = 0;
-            long.TryParse(Settings.Load().LibraryId, out libId);
+            var libId = Scope.Resolve(_library, _log);
             var n = Duplicates.AutoMerge(_library, _repo, libId, _log, 10);
             EnsureMissing(true);
             return "{\"ok\":true,\"merged\":" + n + "}";
@@ -825,6 +842,8 @@ namespace BabepediaEnricher
                                    .ToList();
                     _warmTotal = items.Count;
                     _warmState = "抓图中";
+                    var noNames = new List<string>();
+                    var failNames = new List<string>();
                     if (_log != null)
                     {
                         var dupes = ShotCache.CleanupLegacyDuplicates();
@@ -863,12 +882,20 @@ namespace BabepediaEnricher
                             var profile = BabepediaClient.FetchSlugAsync(slug, CancellationToken.None).GetAwaiter().GetResult();
                             if (profile == null)
                             {
+                                // 资料页都拿不到才算失败，并带上真实原因，别让它只留在计数里
                                 _warmFailed++;
+                                failNames.Add(kv.Key + "（" + WarmReason() + "）");
                                 continue;
                             }
 
+                            // 记下「对照表名字 / slug → 官网校验名」，之后按名字取图不再猜（括号后缀不能丢）
+                            ShotCache.RememberOfficial(kv.Key, profile.Name);
+                            ShotCache.RememberOfficial(slug, profile.Name);
+
                             var got = 0;
                             var count = known;
+                            BabepediaClient.LastStatus = 0;
+                            BabepediaClient.LastError = null;
                             for (var i = 1; i <= 4; i++)
                             {
                                 if (i > count && count > 0) break;   // 已经知道只有这么多张
@@ -892,8 +919,22 @@ namespace BabepediaEnricher
                             }
 
                             if (count > 0) PicCount.Set(slug, count);
-                            if (got > 0) _warmOk++;
-                            else _warmNoImage++;
+                            if (got > 0)
+                            {
+                                _warmOk++;
+                            }
+                            else if (BabepediaClient.LastStatus == 404)
+                            {
+                                // 资料页正常、第一张图就 404：babepedia 上确实没她的照片，不算异常
+                                _warmNoImage++;
+                                noNames.Add(kv.Key);
+                            }
+                            else
+                            {
+                                // 403/429/超时/不是图片：这才是真异常，带上原因和名字
+                                _warmFailed++;
+                                failNames.Add(kv.Key + "（" + WarmReason() + "）");
+                            }
                         }
                         catch (Exception e)
                         {
@@ -911,8 +952,14 @@ namespace BabepediaEnricher
                     }
 
                     _warmState = "完成";
-                    if (_log != null) _log.Info(string.Format("抓图完成：共 {0} 位，有图 {1}，跳过（已缓存）{2}，无图 {3}，失败 {4}",
-                        _warmTotal, _warmOk, _warmSkip, _warmNoImage, _warmFailed));
+                    if (_log != null)
+                    {
+                        // 名单只写前 30 位，避免日志被几百个名字撑爆
+                        _log.Info(string.Format("抓图完成：共 {0} 位，有图 {1}，跳过（已缓存）{2}，无图 {3}，失败 {4}{5}{6}",
+                            _warmTotal, _warmOk, _warmSkip, _warmNoImage, _warmFailed,
+                            WarmNames("；无图（资料页正常但四张图都 404）: ", noNames),
+                            WarmNames("；失败: ", failNames)));
+                    }
                 }
                 catch (Exception e)
                 {
@@ -926,6 +973,22 @@ namespace BabepediaEnricher
             });
 
             return "{\"ok\":true,\"started\":true}";
+        }
+
+        private static string WarmReason()
+        {
+            var err = BabepediaClient.LastError;
+            if (!string.IsNullOrWhiteSpace(err)) return err;
+            var status = BabepediaClient.LastStatus;
+            return status > 0 ? "HTTP " + status : "没有取到资料页";
+        }
+
+        private static string WarmNames(string prefix, List<string> names)
+        {
+            if (names == null || names.Count == 0) return string.Empty;
+            var shown = names.Count <= 30 ? names : names.Take(30).ToList();
+            var joined = string.Join("、", shown);
+            return prefix + joined + (names.Count > shown.Count ? " 等 " + names.Count + " 位" : string.Empty);
         }
 
         private static string WarmAllStatus()
@@ -1039,8 +1102,7 @@ namespace BabepediaEnricher
             set.Add(name);
             IgnoreList.Save(set);
 
-            long libId = 0;
-            long.TryParse(Settings.Load().LibraryId, out libId);
+            var libId = Scope.Resolve(_library, _log);
             var res = PersonStripper.Remove(_library, _repo, libId, name, _log);
 
             EnsureMissing(true);
@@ -1466,8 +1528,8 @@ namespace BabepediaEnricher
             var links = new Dictionary<long, int>();
             try
             {
-                long libId;
-                var lib = long.TryParse(Settings.Load().LibraryId, out libId) ? _library.GetItemById(libId) : null;
+                var libId = Scope.Resolve(_library, _log);
+                var lib = libId > 0 ? _library.GetItemById(libId) : null;
                 if (lib != null)
                 {
                     var movies = _library.GetItemList(new InternalItemsQuery
@@ -1507,6 +1569,31 @@ namespace BabepediaEnricher
             _idxPersons = persons;
             _idxLinks = links;
             _idxAt = DateTime.UtcNow;
+        }
+
+        /// <summary>对照表网页顶部「处理范围」下拉框：当前媒体库 + 所有媒体库。</summary>
+        private static string BuildScopeJson()
+        {
+            var stored = Scope.Load();
+            var libs = Scope.Libraries(_library);
+            var current = Scope.Resolve(_library, _log);
+            var auto = stored <= 0 && current > 0;
+
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":true,\"current\":").Append(current)
+              .Append(",\"name\":\"").Append(MiniJson.Escape(Scope.NameOf(_library, current)))
+              .Append("\",\"auto\":").Append(auto ? "true" : "false")
+              .Append(",\"list\":[");
+
+            for (var i = 0; i < libs.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"id\":").Append(libs[i].Id)
+                  .Append(",\"name\":\"").Append(MiniJson.Escape(libs[i].Name)).Append("\"}");
+            }
+
+            sb.Append("]}");
+            return sb.ToString();
         }
 
         private static string BuildState()
@@ -1627,9 +1714,8 @@ namespace BabepediaEnricher
 
         private static string BuildMissingJson()
         {
-            var cfg = Settings.Load();
-            long libId;
-            if (!long.TryParse(cfg.LibraryId, out libId)) return "[]";
+            var libId = Scope.Resolve(_library, _log);
+            if (libId <= 0) return "[]";
 
             var lib = _library.GetItemById(libId);
             if (lib == null) return "[]";
@@ -1769,9 +1855,8 @@ namespace BabepediaEnricher
         {
             try
             {
-                var cfg = Settings.Load();
-                long libId;
-                if (!long.TryParse(cfg.LibraryId, out libId)) return 0;
+                var libId = Scope.Resolve(_library, _log);
+                if (libId <= 0) return 0;
                 var list = _library.GetItemList(new InternalItemsQuery
                 {
                     PersonIds = new[] { personId },

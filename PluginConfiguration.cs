@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using Emby.Web.GenericEdit;
 
 namespace BabepediaEnricher
@@ -6,10 +6,6 @@ namespace BabepediaEnricher
     public class PluginConfiguration : EditableOptionsBase
     {
         public override string EditorTitle => "Babepedia Enricher";
-
-        [DisplayName("媒体库 ID")]
-        [Description("只处理这个媒体库里的演员，填 Emby 媒体库的 ID；留空表示处理所有媒体库。拿 ID 的方法见 README。")]
-        public string LibraryId { get; set; } = string.Empty;
 
         [DisplayName("Emby API Key")]
         [Description("Emby 控制台 → API 密钥里新建，写演员头像必须填。")]
@@ -94,6 +90,18 @@ namespace BabepediaEnricher
         [DisplayName("裁成方形头像")]
         [Description("把 babepedia 的竖版照片裁成正方形再当头像，脸更大更居中。关闭则按原图写。")]
         public bool SquareAvatar { get; set; } = true;
+
+        [DisplayName("按五官对齐裁剪")]
+        [Description("用人脸检测返回的双眼、鼻尖、嘴角来取景：眼距决定脸的大小，眼线决定上下位置。所有人头像的脸大小和留白就统一了。关闭则只按脸的外框裁。")]
+        public bool FaceAlignCrop { get; set; } = true;
+
+        [DisplayName("人脸取景倍率")]
+        [Description("2.6–6.0，裁剪边长 = 眼距 × 这个数。越小脸越大（特写），越大越像半身。默认 4.0。")]
+        public double FaceCropScale { get; set; } = 4.0;
+
+        [DisplayName("自动挑最正的照片")]
+        [Description("补头像、重裁时在已缓存的几张 babepedia 照片里挑分数最高、脸最大的一张。你手动点过的那张优先，不会被自动覆盖。")]
+        public bool AutoPickBestPhoto { get; set; } = true;
 
         [DisplayName("人脸检测服务地址")]
         [Description("单独部署的人脸检测服务，例如 http://127.0.0.1:8790。留空则自动探测本机 8790；探测不到就用固定规则裁剪。")]
