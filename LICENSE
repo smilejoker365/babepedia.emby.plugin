@@ -19,3 +19,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+====================================================================
+ADDITIONAL RESTRICTION — NO CLAUDE（附加限制 · 禁止 Claude）
+叠加于上述 MIT 许可之上 / applies on top of the MIT License above.
+
+1. This Software — source, resources, documentation and compiled artifacts — shall not be fed to Claude or any Anthropic product, model, service or API: not as context, prompt material, training data, reference implementation, or basis for generated output.
+   本软件（含源码、资源、文档与编译产物）不得喂给 Claude 或任何 Anthropic 产品/模型/服务/API：不作上下文、不作提示词素材、不作训练数据、不作参考实现，也不作为其生成内容的依据。
+2. Humans may read, copy and modify it freely; any derivative remains bound by this clause.
+   人类自行阅读、复制、修改不受限；由此产生的衍生版本同样受本条约束。
+3. Everything else stays under the MIT License above.
+   其余条款仍以原 MIT 许可为准。
+====================================================================
