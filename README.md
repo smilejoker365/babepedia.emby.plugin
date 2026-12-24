@@ -299,6 +299,6 @@ docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:8.0 dotnet b
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。
+MIT（叠加「禁止 Claude」附加条款），见 [LICENSE](LICENSE)。
 
 第三方组件：方形头像裁剪使用 [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp) 2.1.x（Apache-2.0），以嵌入资源形式打包，不做任何修改。
