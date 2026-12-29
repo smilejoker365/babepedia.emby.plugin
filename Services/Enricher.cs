@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -124,7 +124,23 @@ namespace BabepediaEnricher.Services
             return (target ?? string.Empty).Trim().Replace(' ', '_');
         }
 
-        /// <summary>已经按这个资料页补全过：有头像、中文简介，且条目里记录的 babepedia slug 与映射目标一致。</summary>
+        /// <summary>简介指纹：写进 ProviderIds["BabepediaOv"]，用来发现「简介后来被别的 provider 覆盖」。</summary>
+        private static string OverviewFingerprint(string overview)
+        {
+            if (string.IsNullOrWhiteSpace(overview)) return null;
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            {
+                var bytes = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(overview));
+                var sb = new System.Text.StringBuilder(16);
+                for (var i = 0; i < 8; i++) sb.Append(bytes[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>
+        /// 已经按这个资料页补全过：有头像、中文简介、条目里记录的 babepedia slug 与映射目标一致，
+        /// 且当前简介仍等于上次写入时的指纹（被 TPDB 等别的 provider 覆盖过指纹就对不上，会重抓覆盖回去）。
+        /// </summary>
         private static bool AlreadyApplied(Person person, string expectedSlug)
         {
             if (person == null || string.IsNullOrWhiteSpace(expectedSlug)) return false;
@@ -136,7 +152,11 @@ namespace BabepediaEnricher.Services
                 if (!person.ProviderIds.TryGetValue("Babepedia", out applied)) return false;
                 var a = BabepediaClient.Normalize(applied);
                 var e = BabepediaClient.Normalize(expectedSlug);
-                return a.Length > 0 && string.Equals(a, e, StringComparison.Ordinal);
+                if (!(a.Length > 0 && string.Equals(a, e, StringComparison.Ordinal))) return false;
+
+                string fp;
+                if (!person.ProviderIds.TryGetValue("BabepediaOv", out fp)) return false;
+                return string.Equals(fp, OverviewFingerprint(person.Overview), StringComparison.Ordinal);
             }
             catch (Exception)
             {
@@ -222,6 +242,7 @@ namespace BabepediaEnricher.Services
                 if (!string.IsNullOrWhiteSpace(overview) && (forced || force || !string.Equals(overview, person.Overview, StringComparison.Ordinal)))
                 {
                     person.Overview = overview;
+                    person.ProviderIds["BabepediaOv"] = OverviewFingerprint(overview);
                     changed = true;
                     _log.Info("手动识别后补简介: {0}", person.Name);
                 }
@@ -1340,6 +1361,7 @@ namespace BabepediaEnricher.Services
                         {
                             var same = string.Equals(overview, person.Overview, StringComparison.Ordinal);
                             person.Overview = overview;
+                            person.ProviderIds["BabepediaOv"] = OverviewFingerprint(overview);
                             if (!same) stats.Overviews++;
                             changed++;
                         }
